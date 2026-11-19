@@ -1,3 +1,5 @@
+package hardware;
+
 public class Frame {
     public int CRC;
     public int seq;

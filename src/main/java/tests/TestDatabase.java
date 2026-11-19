@@ -1,3 +1,7 @@
+package tests;
+
+import server.DatabaseManager;
+
 import java.sql.Connection;
 import java.sql.ResultSet;
 import java.sql.Statement;

@@ -1,3 +1,5 @@
+package ui;
+
 import javax.swing.*;
 import javax.swing.table.DefaultTableModel;
 import java.awt.*;
@@ -6,6 +8,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.util.ArrayList;
 import java.util.List;
+import processing.SignalProcessor;
+import server.DatabaseManager;
 
 public class DoctorGUI extends JFrame {
 

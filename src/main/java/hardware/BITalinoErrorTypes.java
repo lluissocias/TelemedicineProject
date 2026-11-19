@@ -1,3 +1,5 @@
+package hardware;
+
 public enum BITalinoErrorTypes {
     BT_DEVICE_NOT_CONNECTED(0, "Bluetooth Device not connected"),
     PORT_COULD_NOT_BE_OPENED(1, "The communication port could not be initialized."),

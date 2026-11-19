@@ -1,3 +1,5 @@
+package ui;
+
 import javax.swing.*;
 import java.awt.*;
 import java.io.BufferedReader;
@@ -7,6 +9,8 @@ import java.net.Socket;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.Vector;
+import hardware.BITalino;
+import hardware.Frame;
 
 public class PatientGUI extends JFrame {
 
