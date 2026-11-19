@@ -1,207 +1,194 @@
 package server;
 
 import java.io.BufferedReader;
-import java.io.BufferedWriter;
-import java.io.File;
-import java.io.FileWriter;
 import java.io.InputStreamReader;
 import java.io.PrintWriter;
 import java.net.ServerSocket;
 import java.net.Socket;
+import java.sql.Connection;
+import java.sql.PreparedStatement;
 
 public class HospitalServer {
 
     private static final int PORT = 9000;
-    private static final String RECORDS_DIRECTORY = "records";
 
     public static void main(String[] args) {
-        System.out.println("[SERVER] Starting Multithreaded Hospital Server on port " + PORT + "...");
-
-        // Ensure records directory exists
-        File dir = new File(RECORDS_DIRECTORY);
-        if (!dir.exists()) {
-            dir.mkdirs();
-        }
-
-        // Initialize SQLite database tables on startup
         DatabaseManager.initializeDatabase();
+        System.out.println("[HOSPITAL SERVER] Starting NeuroMonitor Server on port " + PORT + "...");
 
         try (ServerSocket serverSocket = new ServerSocket(PORT)) {
-            System.out.println("[SERVER] Waiting for incoming patient connections...");
+            System.out.println("[HOSPITAL SERVER] Listening for incoming client connections...");
 
             while (true) {
                 Socket clientSocket = serverSocket.accept();
-                System.out.println("[SERVER] New connection from: " + clientSocket.getRemoteSocketAddress());
                 new Thread(new ClientHandler(clientSocket)).start();
             }
-
         } catch (Exception e) {
-            System.err.println("[SERVER ERROR] " + e.getMessage());
+            System.err.println("[HOSPITAL SERVER ERROR] " + e.getMessage());
+            e.printStackTrace();
         }
     }
 
     private static class ClientHandler implements Runnable {
-        private final Socket clientSocket;
+        private final Socket socket;
 
         public ClientHandler(Socket socket) {
-            this.clientSocket = socket;
+            this.socket = socket;
         }
 
         @Override
         public void run() {
-            try (BufferedReader in = new BufferedReader(new InputStreamReader(clientSocket.getInputStream()));
-                 PrintWriter out = new PrintWriter(clientSocket.getOutputStream(), true)) {
+            try (BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+                 PrintWriter out = new PrintWriter(socket.getOutputStream(), true)) {
 
                 String message;
                 while ((message = in.readLine()) != null) {
-                    System.out.println("[SERVER RECEIVED] " + message);
-
-                    String[] tokens = message.split(";");
-                    String messageType = tokens[0].toUpperCase();
-
-                    // Client disconnect command
-                    if (messageType.equals("LOGOUT")) {
-                        String patientId = tokens.length >= 2 ? tokens[1] : "UNKNOWN";
-                        System.out.println("[SERVER] Patient " + patientId + " disconnected. Server remains active.");
-                        out.println("ACK: Disconnected.");
-                        break;
-                    }
-
-                    if (tokens.length >= 2) {
-                        String patientId = tokens[1];
-
-                        switch (messageType) {
-                            case "SYMPTOMS":
-                                handleSymptoms(patientId, tokens);
-                                out.println("ACK: Symptoms saved for " + patientId);
-                                break;
-
-                            case "START_SESSION":
-                                handleStartSession(patientId, tokens);
-                                out.println("ACK: Session started on server");
-                                break;
-
-                            case "DATA":
-                                handleDataSample(patientId, tokens);
-                                out.println("ACK: Sample stored");
-                                break;
-
-                            case "END_SESSION":
-                                handleEndSession(patientId, tokens);
-                                out.println("ACK: Session ended on server");
-                                break;
-
-                            default:
-                                out.println("ACK: Unknown command received");
-                                break;
-                        }
-                    } else {
-                        out.println("ERROR: Invalid message format");
-                    }
+                    handleProtocolMessage(message, out);
                 }
-
             } catch (Exception e) {
-                System.err.println("[HANDLER ERROR] " + e.getMessage());
+                System.err.println("[CLIENT HANDLER] Connection closed: " + e.getMessage());
             } finally {
                 try {
-                    clientSocket.close();
-                    System.out.println("[SERVER] Closed patient connection: " + clientSocket.getRemoteSocketAddress());
+                    socket.close();
                 } catch (Exception ignored) {}
             }
         }
-    }
 
-    private static synchronized void handleSymptoms(String patientId, String[] tokens) {
-        String date = tokens[2];
-        boolean aura = Boolean.parseBoolean(tokens[3]);
-        double sleep = Double.parseDouble(tokens[4]);
-        int stress = Integer.parseInt(tokens[5]);
-        String notes = tokens[6];
+        private void handleProtocolMessage(String message, PrintWriter out) {
+            try {
+                if (message.startsWith("SYMPTOMS;")) {
+                    // Format: SYMPTOMS;patientId;entryDate;aura;sleepHours;stressLevel;notes
+                    String[] parts = message.split(";", 7);
+                    if (parts.length >= 7) {
+                        String patientId = parts[1];
+                        String entryDate = parts[2];
+                        int aura = Boolean.parseBoolean(parts[3]) ? 1 : 0;
+                        double sleepHours = Double.parseDouble(parts[4].replace(",", "."));
+                        int stressLevel = Integer.parseInt(parts[5]);
+                        String notes = parts[6];
 
-        // 1. Save to SQLite database
-        DatabaseManager.insertJournal(patientId, date, aura, sleep, stress, notes);
+                        String sql = "INSERT INTO journals (patient_id, entry_date, aura, sleep_hours, stress_level, notes) "
+                                + "VALUES (?, ?, ?, ?, ?, ?)";
+                        try (Connection conn = DatabaseManager.connect();
+                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+                            pstmt.setString(1, patientId);
+                            pstmt.setString(2, entryDate);
+                            pstmt.setInt(3, aura);
+                            pstmt.setDouble(4, sleepHours);
+                            pstmt.setInt(5, stressLevel);
+                            pstmt.setString(6, notes);
+                            pstmt.executeUpdate();
+                        }
+                        System.out.println("[SERVER] Saved daily symptom journal for " + patientId);
+                        out.println("ACK_SYMPTOMS");
+                    }
 
-        // 2. Save to text file
-        StringBuilder sb = new StringBuilder();
-        sb.append("\n--------------------------------------------------\n");
-        sb.append("[PATIENT SYMPTOMS - ").append(date).append("]\n");
-        sb.append("Aura: ").append(aura)
-                .append(" | Sleep: ").append(sleep).append(" h")
-                .append(" | Stress: ").append(stress).append("/5")
-                .append(" | Notes: ").append(notes).append("\n");
-        sb.append("--------------------------------------------------\n");
+                } else if (message.startsWith("START_SESSION;")) {
+                    // Format: START_SESSION;patientId;sessionId;startTime
+                    String[] parts = message.split(";");
+                    if (parts.length >= 4) {
+                        String patientId = parts[1];
+                        String sessionId = parts[2];
+                        String startTime = parts[3];
 
-        writeToFile(patientId, sb.toString());
-    }
+                        String sql = "INSERT INTO sessions (session_id, patient_id, start_time) VALUES (?, ?, ?)";
+                        try (Connection conn = DatabaseManager.connect();
+                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+                            pstmt.setString(1, sessionId);
+                            pstmt.setString(2, patientId);
+                            pstmt.setString(3, startTime);
+                            pstmt.executeUpdate();
+                        }
+                        System.out.println("[SERVER] Started telemetry session " + sessionId + " for " + patientId);
+                        out.println("ACK_START_SESSION");
+                    }
 
-    private static synchronized void handleStartSession(String patientId, String[] tokens) {
-        String sessionId = tokens[2];
-        String startTime = tokens[3];
+                } else if (message.startsWith("DATA;")) {
+                    // Format: DATA;patientId;sessionId;elapsedMs;seq;accX;accY;accZ;ecgRaw
+                    String[] parts = message.split(";");
+                    if (parts.length >= 9) {
+                        String sessionId = parts[2];
+                        long elapsedMs = Long.parseLong(parts[3]);
+                        int seq = Integer.parseInt(parts[4]);
+                        int accX = Integer.parseInt(parts[5]);
+                        int accY = Integer.parseInt(parts[6]);
+                        int accZ = Integer.parseInt(parts[7]);
+                        int ecgRaw = Integer.parseInt(parts[8]);
 
-        // 1. Save to SQLite database
-        DatabaseManager.startSession(sessionId, patientId, startTime);
+                        String sql = "INSERT INTO biosignals (session_id, elapsed_ms, seq, acc_x, acc_y, acc_z, ecg_raw) "
+                                + "VALUES (?, ?, ?, ?, ?, ?, ?)";
+                        try (Connection conn = DatabaseManager.connect();
+                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+                            pstmt.setString(1, sessionId);
+                            pstmt.setLong(2, elapsedMs);
+                            pstmt.setInt(3, seq);
+                            pstmt.setInt(4, accX);
+                            pstmt.setInt(5, accY);
+                            pstmt.setInt(6, accZ);
+                            pstmt.setInt(7, ecgRaw);
+                            pstmt.executeUpdate();
+                        }
+                        out.println("ACK_DATA");
+                    }
 
-        // 2. Save to text file
-        StringBuilder sb = new StringBuilder();
-        sb.append("\n==================================================\n");
-        sb.append("[SESSION START: ").append(sessionId).append("]\n");
-        sb.append("Start Time: ").append(startTime).append("\n");
-        sb.append("Sampling Rate: 100 Hz\n");
-        sb.append("Signals: Triaxial ACC (X, Y, Z raw 10-bit), ECG (raw 10-bit)\n");
-        sb.append("--------------------------------------------------\n");
-        sb.append("Elapsed_ms; Seq; ACC_X; ACC_Y; ACC_Z; ECG\n");
+                } else if (message.startsWith("END_SESSION;")) {
+                    // Format: END_SESSION;patientId;sessionId;endTime
+                    String[] parts = message.split(";");
+                    if (parts.length >= 4) {
+                        String sessionId = parts[2];
+                        String endTime = parts[3];
 
-        writeToFile(patientId, sb.toString());
-    }
+                        String sql = "UPDATE sessions SET end_time = ? WHERE session_id = ?";
+                        try (Connection conn = DatabaseManager.connect();
+                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+                            pstmt.setString(1, endTime);
+                            pstmt.setString(2, sessionId);
+                            pstmt.executeUpdate();
+                        }
+                        System.out.println("[SERVER] Ended telemetry session " + sessionId);
+                        out.println("ACK_END_SESSION");
+                    }
 
-    private static synchronized void handleDataSample(String patientId, String[] tokens) {
-        // Expected format: DATA;PATIENT_ID;SESSION_ID;ELAPSED_MS;SEQ;ACC_X;ACC_Y;ACC_Z;ECG_RAW
-        if (tokens.length < 9) {
-            return;
-        }
+                } else if (message.startsWith("EMERGENCY;")) {
+                    // Format: EMERGENCY;patientId;sessionId;timestamp;bpm;stdDevSvm
+                    String[] parts = message.split(";");
+                    if (parts.length >= 6) {
+                        String patientId = parts[1];
+                        String sessionId = parts[2];
+                        String alertTime = parts[3];
+                        double bpm = Double.parseDouble(parts[4].replace(",", "."));
+                        double stdDevSvm = Double.parseDouble(parts[5].replace(",", "."));
 
-        String sessionId = tokens[2];
-        int elapsedMs = Integer.parseInt(tokens[3]);
-        int seq = Integer.parseInt(tokens[4]);
-        int accX = Integer.parseInt(tokens[5]);
-        int accY = Integer.parseInt(tokens[6]);
-        int accZ = Integer.parseInt(tokens[7]);
-        int ecg = Integer.parseInt(tokens[8]);
+                        String sql = "INSERT INTO alerts (patient_id, session_id, alert_time, bpm, std_dev_svm, acknowledged) "
+                                + "VALUES (?, ?, ?, ?, ?, 0)";
+                        try (Connection conn = DatabaseManager.connect();
+                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
+                            pstmt.setString(1, patientId);
+                            pstmt.setString(2, sessionId);
+                            pstmt.setString(3, alertTime);
+                            pstmt.setDouble(4, bpm);
+                            pstmt.setDouble(5, stdDevSvm);
+                            pstmt.executeUpdate();
+                        }
+                        System.err.println("[EMERGENCY ALERT] Automatic seizure dispatch triggered for "
+                                + patientId + " (Session: " + sessionId + ", HR: " + bpm + " BPM)");
+                        out.println("ACK_EMERGENCY");
+                    }
 
-        // 1. Save to SQLite database (Triaxial ACC + ECG)
-        DatabaseManager.insertBiosignal(sessionId, elapsedMs, seq, accX, accY, accZ, ecg);
+                } else if (message.startsWith("LOGOUT;")) {
+                    String[] parts = message.split(";");
+                    String patientId = (parts.length >= 2) ? parts[1] : "UNKNOWN";
+                    System.out.println("[SERVER] Patient client logged out: " + patientId);
+                    out.println("ACK_LOGOUT");
 
-        // 2. Save to text file
-        String sampleRow = String.format("%d; %d; %d; %d; %d; %d\n", elapsedMs, seq, accX, accY, accZ, ecg);
-        writeToFile(patientId, sampleRow);
-    }
-
-    private static synchronized void handleEndSession(String patientId, String[] tokens) {
-        String sessionId = tokens[2];
-        String endTime = tokens[3];
-
-        // 1. Update session end time in SQLite database
-        DatabaseManager.endSession(sessionId, endTime);
-
-        // 2. Save to text file
-        StringBuilder sb = new StringBuilder();
-        sb.append("--------------------------------------------------\n");
-        sb.append("[SESSION END: ").append(sessionId).append("]\n");
-        sb.append("End Time: ").append(endTime).append("\n");
-        sb.append("==================================================\n");
-
-        writeToFile(patientId, sb.toString());
-    }
-
-    private static synchronized void writeToFile(String patientId, String content) {
-        File file = new File(RECORDS_DIRECTORY, "patient_" + patientId + "_records.txt");
-        try (FileWriter fw = new FileWriter(file, true);
-             BufferedWriter bw = new BufferedWriter(fw)) {
-
-            bw.write(content);
-
-        } catch (Exception e) {
-            System.err.println("[SERVER FILE ERROR] Could not write file: " + e.getMessage());
+                } else {
+                    System.out.println("[SERVER] Unknown command received: " + message);
+                    out.println("ERR_UNKNOWN_COMMAND");
+                }
+            } catch (Exception e) {
+                System.err.println("[SERVER PROTOCOL ERROR] Failed to process message '" + message + "': " + e.getMessage());
+                out.println("ERR_SERVER_EXCEPTION");
+            }
         }
     }
 }
