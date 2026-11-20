@@ -17,11 +17,12 @@ import java.util.Vector;
 import hardware.BITalino;
 import hardware.Frame;
 import processing.SignalProcessor;
+import server.ConfigLoader;
 
 public class PatientGUI extends JFrame {
 
-    private static final String SERVER_HOST = "localhost";
-    private static final int SERVER_PORT = 9000;
+    private static final String SERVER_HOST = ConfigLoader.getServerHost();
+    private static final int SERVER_PORT = ConfigLoader.getServerPort();
     private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     // 10-second sliding window parameters (500 samples at 50 Hz) + 11s minimum session lock
@@ -95,7 +96,6 @@ public class PatientGUI extends JFrame {
         setMinimumSize(new Dimension(560, 590));
         setLocationRelativeTo(null);
 
-        // Focus on the ID input field when the window opens
         SwingUtilities.invokeLater(() -> loginIdInput.requestFocusInWindow());
     }
 
@@ -210,7 +210,6 @@ public class PatientGUI extends JFrame {
         JPanel rootPanel = new JPanel(new BorderLayout(0, 0));
         rootPanel.setBackground(BG_LIGHT);
 
-        // 1. Application header
         JPanel headerPanel = new JPanel(new BorderLayout());
         headerPanel.setBackground(PRIMARY_BLUE);
         headerPanel.setBorder(new EmptyBorder(14, 20, 14, 20));
@@ -231,13 +230,11 @@ public class PatientGUI extends JFrame {
         headerPanel.add(titleBox, BorderLayout.WEST);
         rootPanel.add(headerPanel, BorderLayout.NORTH);
 
-        // Central content container
         JPanel contentPanel = new JPanel();
         contentPanel.setLayout(new BoxLayout(contentPanel, BoxLayout.Y_AXIS));
         contentPanel.setBackground(BG_LIGHT);
         contentPanel.setBorder(new EmptyBorder(14, 18, 16, 18));
 
-        // 2. Active Patient Identity Title Banner
         JPanel patientBannerCard = new JPanel(new BorderLayout(10, 0));
         patientBannerCard.setBackground(CARD_WHITE);
         patientBannerCard.setBorder(BorderFactory.createCompoundBorder(
@@ -256,7 +253,6 @@ public class PatientGUI extends JFrame {
         patientBannerCard.add(patientTitleLabel, BorderLayout.WEST);
         patientBannerCard.add(sessionStatusBadge, BorderLayout.EAST);
 
-        // 3. Patient Daily Journal Card
         JPanel journalCard = createSectionCard("1. Daily Symptom Diary (Quantified Self)");
 
         JPanel formGrid = new JPanel(new GridBagLayout());
@@ -266,7 +262,6 @@ public class PatientGUI extends JFrame {
         gbc.anchor = GridBagConstraints.WEST;
         gbc.fill = GridBagConstraints.HORIZONTAL;
 
-        // Row 0: Pre-seizure Aura
         gbc.gridx = 0; gbc.gridy = 0; gbc.weightx = 0.35;
         formGrid.add(createFieldLabel("Pre-seizure Aura:"), gbc);
         gbc.gridx = 1; gbc.weightx = 0.65;
@@ -275,7 +270,6 @@ public class PatientGUI extends JFrame {
         auraCheckBox.setOpaque(false);
         formGrid.add(auraCheckBox, gbc);
 
-        // Row 1: Sleep Duration
         gbc.gridx = 0; gbc.gridy = 1; gbc.weightx = 0.35;
         formGrid.add(createFieldLabel("Sleep Duration (hours):"), gbc);
         gbc.gridx = 1; gbc.weightx = 0.65;
@@ -284,7 +278,6 @@ public class PatientGUI extends JFrame {
         sleepSpinner.setPreferredSize(new Dimension(100, 30));
         formGrid.add(sleepSpinner, gbc);
 
-        // Row 2: Stress Level
         gbc.gridx = 0; gbc.gridy = 2; gbc.weightx = 0.35;
         formGrid.add(createFieldLabel("Stress Level (1 - 5):"), gbc);
         gbc.gridx = 1; gbc.weightx = 0.65;
@@ -296,7 +289,6 @@ public class PatientGUI extends JFrame {
         stressSlider.setFont(new Font("SansSerif", Font.PLAIN, 12));
         formGrid.add(stressSlider, gbc);
 
-        // Row 3: Clinical Notes
         gbc.gridx = 0; gbc.gridy = 3; gbc.weightx = 0.35;
         formGrid.add(createFieldLabel("Notes / Triggers:"), gbc);
         gbc.gridx = 1; gbc.weightx = 0.65;
@@ -314,7 +306,6 @@ public class PatientGUI extends JFrame {
         sendBtnBar.add(sendSymptomsButton);
         journalCard.add(sendBtnBar, BorderLayout.SOUTH);
 
-        // 4. Biosignal Telemetry Acquisition Card
         JPanel sessionCard = createSectionCard("2. Live Biosignal Telemetry & Auto-Emergency Detection");
 
         JPanel sessionBody = new JPanel();
@@ -396,7 +387,6 @@ public class PatientGUI extends JFrame {
 
         sessionCard.add(sessionBody, BorderLayout.CENTER);
 
-        // 5. Footer
         JPanel footerPanel = new JPanel(new BorderLayout());
         footerPanel.setOpaque(false);
         footerPanel.setBorder(new EmptyBorder(4, 2, 0, 2));
@@ -429,7 +419,6 @@ public class PatientGUI extends JFrame {
             int secs = elapsedSeconds % 60;
             timerLabel.setText(String.format("%02d:%02d", mins, secs));
 
-            // Unlock Stop button only after MIN_RECORDING_SECONDS (11s)
             if (isRecording) {
                 int remaining = MIN_RECORDING_SECONDS - elapsedSeconds;
                 if (remaining > 0) {
@@ -484,7 +473,6 @@ public class PatientGUI extends JFrame {
 
     private void setControlsEnabledDuringRecording(boolean enabled) {
         startRecordingButton.setEnabled(enabled);
-        // When recording starts, Stop button remains locked for the first 11 seconds
         stopRecordingButton.setEnabled(false);
         if (enabled) {
             stopRecordingButton.setText("Stop & Save Session");
@@ -705,27 +693,36 @@ public class PatientGUI extends JFrame {
         BITalino bitalino = null;
         long sessionStartTime = System.currentTimeMillis();
         int sampleCounter = 0;
+        int samplingHz = ConfigLoader.getBitalinoSamplingHz();
+        int windowSamples = samplingHz * 10;
         LinkedList<SignalProcessor.ProcessedSample> slidingWindow = new LinkedList<>();
 
         try {
             bitalino = new BITalino();
-            Vector<String> ports = bitalino.findDevices();
-            if (ports.isEmpty()) {
-                SwingUtilities.invokeLater(() -> {
-                    JOptionPane.showMessageDialog(this,
-                            "No paired BITalino device found. Switch to Simulated Mode or pair via Bluetooth.",
-                            "Device Error",
-                            JOptionPane.WARNING_MESSAGE);
-                    onStopRecordingClicked();
-                });
-                return;
+            String configuredPort = ConfigLoader.getBitalinoPort();
+            String rawPort;
+
+            if ("auto".equalsIgnoreCase(configuredPort) || configuredPort.isEmpty()) {
+                Vector<String> ports = bitalino.findDevices();
+                if (ports.isEmpty()) {
+                    SwingUtilities.invokeLater(() -> {
+                        JOptionPane.showMessageDialog(this,
+                                "No paired BITalino device found. Switch to Simulated Mode or pair via Bluetooth.",
+                                "Device Error",
+                                JOptionPane.WARNING_MESSAGE);
+                        onStopRecordingClicked();
+                    });
+                    return;
+                }
+                rawPort = ports.firstElement();
+            } else {
+                rawPort = configuredPort;
             }
 
-            String rawPort = ports.firstElement();
-            String port = rawPort.startsWith("/dev/") ? rawPort : "/dev/" + rawPort;
+            String port = rawPort.startsWith("/dev/") || rawPort.contains(":") ? rawPort : "/dev/" + rawPort;
 
-            System.out.println("[BITALINO] Connecting to: " + port);
-            bitalino.open(port, 100);
+            System.out.println("[BITALINO] Connecting to: " + port + " at " + samplingHz + " Hz");
+            bitalino.open(port, samplingHz);
             Thread.sleep(1500);
             bitalino.start(new int[]{0, 3, 4, 5});
 
@@ -756,12 +753,12 @@ public class PatientGUI extends JFrame {
                             double ecgMv = SignalProcessor.rawToEcgMv(ecgVal);
 
                             slidingWindow.addLast(new SignalProcessor.ProcessedSample(elapsedMs, ax, ay, az, svm, ecgMv));
-                            if (slidingWindow.size() > 1000) { // 10s at 100 Hz
+                            if (slidingWindow.size() > windowSamples) {
                                 slidingWindow.removeFirst();
                             }
 
                             sampleCounter++;
-                            if (sampleCounter % 100 == 0 && slidingWindow.size() >= 1000) {
+                            if (sampleCounter % samplingHz == 0 && slidingWindow.size() >= windowSamples) {
                                 if (!emergencyDispatched) {
                                     SignalProcessor.SeizureReport liveReport = SignalProcessor.analyzeSession(new ArrayList<>(slidingWindow));
                                     if ("HIGH".equalsIgnoreCase(liveReport.riskLevel)) {
