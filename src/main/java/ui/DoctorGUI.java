@@ -7,24 +7,36 @@ import javax.swing.table.DefaultTableCellRenderer;
 import javax.swing.table.DefaultTableModel;
 import javax.swing.table.JTableHeader;
 import java.awt.*;
+import java.awt.event.MouseAdapter;
+import java.awt.event.MouseEvent;
+import java.awt.event.MouseMotionAdapter;
+import java.io.BufferedReader;
 import java.io.ByteArrayOutputStream;
 import java.io.File;
 import java.io.FileOutputStream;
-import java.sql.Connection;
-import java.sql.PreparedStatement;
-import java.sql.ResultSet;
+import java.io.InputStreamReader;
+import java.io.PrintWriter;
+import java.net.Socket;
 import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Consumer;
 import processing.SignalProcessor;
-import server.DatabaseManager;
+import server.ConfigLoader;
 
 public class DoctorGUI extends JFrame {
 
+    private static final String SERVER_HOST = ConfigLoader.getServerHost();
+    private static final int SERVER_PORT = ConfigLoader.getServerPort();
+    private static final DateTimeFormatter DATE_FORMATTER = DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
+
+    // Doctor Clinical Dashboard Palette (Deep Navy & Royal Blue)
     private static final Color PRIMARY_BLUE = new Color(25, 75, 145);
     private static final Color ACCENT_BLUE = new Color(37, 99, 235);
+    private static final Color INFO_BLUE_BG = new Color(239, 246, 255);
+    private static final Color INFO_BLUE_BORDER = new Color(147, 197, 253);
     private static final Color BG_LIGHT = new Color(243, 246, 251);
     private static final Color CARD_WHITE = Color.WHITE;
     private static final Color BORDER_GRAY = new Color(215, 222, 232);
@@ -41,6 +53,13 @@ public class DoctorGUI extends JFrame {
     private JButton loadDataButton;
     private JLabel statusLabel;
 
+    // In-UI Live Emergency & Clinical Notification Banner (styled with DoctorGUI theme)
+    private JPanel emergencyDispatchCard;
+    private JLabel emergencyHeadlineLabel;
+    private JLabel emergencyDetailsLabel;
+    private JButton acknowledgeAlertButton;
+    private boolean hasActiveEmergency = false;
+
     private DefaultTableModel journalTableModel;
     private JTable journalTable;
 
@@ -53,6 +72,7 @@ public class DoctorGUI extends JFrame {
     private JScrollPane reportScroll;
     private JTextArea reportTextArea;
     private JButton analyzeSessionButton;
+    private JButton addAnnotationButton;
     private JButton exportReportButton;
     private SignalChartPanel chartPanel;
 
@@ -65,10 +85,10 @@ public class DoctorGUI extends JFrame {
         setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
 
         Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
-        int width = Math.max(920, (int) (screenSize.width * 0.85));
-        int height = Math.max(670, (int) (screenSize.height * 0.85));
+        int width = Math.max(960, (int) (screenSize.width * 0.86));
+        int height = Math.max(720, (int) (screenSize.height * 0.88));
         setSize(width, height);
-        setMinimumSize(new Dimension(900, 640));
+        setMinimumSize(new Dimension(920, 680));
         setLocationRelativeTo(null);
 
         initComponents();
@@ -79,16 +99,19 @@ public class DoctorGUI extends JFrame {
         JPanel rootPanel = new JPanel(new BorderLayout(0, 0));
         rootPanel.setBackground(BG_LIGHT);
 
-        // 1. Application header
+        // 1. Application header with programmatic vector logo
         JPanel headerPanel = new JPanel(new BorderLayout());
         headerPanel.setBackground(PRIMARY_BLUE);
         headerPanel.setBorder(new EmptyBorder(14, 20, 14, 20));
+
+        JLabel logoLabel = new JLabel(createNeuroMonitorLogo(42));
+        logoLabel.setBorder(new EmptyBorder(0, 0, 0, 14));
 
         JLabel titleLabel = new JLabel("NeuroMonitor  |  Doctor Clinical Dashboard");
         titleLabel.setForeground(Color.WHITE);
         titleLabel.setFont(new Font("SansSerif", Font.BOLD, 19));
 
-        JLabel subtitleLabel = new JLabel("Remote Epilepsy Telemonitoring & Live Emergency Dispatch Monitor");
+        JLabel subtitleLabel = new JLabel("Remote Epilepsy Telemonitoring & Live Emergency Dispatch Monitor (" + SERVER_HOST + ":" + SERVER_PORT + ")");
         subtitleLabel.setForeground(new Color(200, 220, 255));
         subtitleLabel.setFont(new Font("SansSerif", Font.PLAIN, 12));
 
@@ -96,15 +119,23 @@ public class DoctorGUI extends JFrame {
         titleBox.setOpaque(false);
         titleBox.add(titleLabel);
         titleBox.add(subtitleLabel);
-        headerPanel.add(titleBox, BorderLayout.WEST);
+
+        JPanel leftHeader = new JPanel(new BorderLayout());
+        leftHeader.setOpaque(false);
+        leftHeader.add(logoLabel, BorderLayout.WEST);
+        leftHeader.add(titleBox, BorderLayout.CENTER);
+        headerPanel.add(leftHeader, BorderLayout.WEST);
 
         rootPanel.add(headerPanel, BorderLayout.NORTH);
 
-        JPanel contentPanel = new JPanel(new BorderLayout(12, 12));
+        JPanel contentPanel = new JPanel(new BorderLayout(12, 10));
         contentPanel.setBackground(BG_LIGHT);
         contentPanel.setBorder(new EmptyBorder(12, 16, 14, 16));
 
-        // 2. Patient search bar card
+        // 2. Top Container: Search bar + Cohesive Doctor Theme Notification / Emergency Banner
+        JPanel topStack = new JPanel(new BorderLayout(0, 8));
+        topStack.setOpaque(false);
+
         JPanel topCard = createCardPanel(new BorderLayout(10, 0));
         topCard.setBorder(BorderFactory.createCompoundBorder(
                 new LineBorder(BORDER_GRAY, 1, true),
@@ -116,6 +147,7 @@ public class DoctorGUI extends JFrame {
 
         JLabel idLbl = new JLabel("Patient ID (Number):");
         idLbl.setFont(new Font("SansSerif", Font.BOLD, 13));
+        idLbl.setForeground(PRIMARY_BLUE);
         searchLeft.add(idLbl);
 
         patientIdField = new JTextField("01", 8);
@@ -133,11 +165,43 @@ public class DoctorGUI extends JFrame {
 
         topCard.add(searchLeft, BorderLayout.WEST);
         topCard.add(statusLabel, BorderLayout.EAST);
-        contentPanel.add(topCard, BorderLayout.NORTH);
+
+        // Cohesive Doctor Banner (Navy/Ice-Blue default, High-Risk Crimson on seizure dispatch)
+        emergencyDispatchCard = new JPanel(new BorderLayout(12, 0));
+        emergencyDispatchCard.setBackground(INFO_BLUE_BG);
+        emergencyDispatchCard.setBorder(BorderFactory.createCompoundBorder(
+                new LineBorder(INFO_BLUE_BORDER, 1, true),
+                new EmptyBorder(9, 14, 9, 14)
+        ));
+
+        JPanel emergencyTextStack = new JPanel(new GridLayout(2, 1, 0, 2));
+        emergencyTextStack.setOpaque(false);
+
+        emergencyHeadlineLabel = new JLabel("CLINICAL TELEMETRY MONITOR  |  System Ready");
+        emergencyHeadlineLabel.setFont(new Font("SansSerif", Font.BOLD, 13));
+        emergencyHeadlineLabel.setForeground(PRIMARY_BLUE);
+
+        emergencyDetailsLabel = new JLabel("Listening for real-time 10-second sliding window emergency dispatches from patient portals...");
+        emergencyDetailsLabel.setFont(new Font("SansSerif", Font.PLAIN, 12));
+        emergencyDetailsLabel.setForeground(new Color(51, 65, 85));
+
+        emergencyTextStack.add(emergencyHeadlineLabel);
+        emergencyTextStack.add(emergencyDetailsLabel);
+
+        acknowledgeAlertButton = createStyledButton("Acknowledge Alert", RISK_HIGH_FG);
+        acknowledgeAlertButton.setVisible(false);
+        acknowledgeAlertButton.addActionListener(e -> clearEmergencyBanner());
+
+        emergencyDispatchCard.add(emergencyTextStack, BorderLayout.CENTER);
+        emergencyDispatchCard.add(acknowledgeAlertButton, BorderLayout.EAST);
+
+        topStack.add(topCard, BorderLayout.NORTH);
+        topStack.add(emergencyDispatchCard, BorderLayout.SOUTH);
+        contentPanel.add(topStack, BorderLayout.NORTH);
 
         // 3. Central split
         JSplitPane mainVerticalSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT);
-        mainVerticalSplit.setResizeWeight(0.55);
+        mainVerticalSplit.setResizeWeight(0.46);
         mainVerticalSplit.setBorder(null);
         mainVerticalSplit.setOpaque(false);
 
@@ -147,7 +211,7 @@ public class DoctorGUI extends JFrame {
         tablesSplitPane.setOpaque(false);
 
         JPanel journalsCard = createSectionCard("Patient Daily Symptoms & Clinical Journal");
-        String[] journalCols = {"Date", "Aura", "Sleep (h)", "Stress (1-5)", "Clinical Notes"};
+        String[] journalCols = {"Date", "Aura", "Sleep (h)", "Stress (1-5)", "Patient Notes"};
         journalTableModel = new DefaultTableModel(journalCols, 0) {
             @Override
             public boolean isCellEditable(int row, int column) {
@@ -175,7 +239,7 @@ public class DoctorGUI extends JFrame {
         mainVerticalSplit.setTopComponent(tablesSplitPane);
 
         // 4. Bottom panel
-        JPanel bottomCard = createSectionCard("Clinical Analysis & Biosignal Viewer");
+        JPanel bottomCard = createSectionCard("Clinical Analysis, Doctor Annotations & Interactive Biosignal Viewer");
 
         JPanel actionBar = new JPanel(new FlowLayout(FlowLayout.LEFT, 10, 2));
         actionBar.setOpaque(false);
@@ -183,16 +247,20 @@ public class DoctorGUI extends JFrame {
         analyzeSessionButton = createStyledButton("Analyze Selected Session", new Color(16, 130, 85));
         analyzeSessionButton.addActionListener(e -> analyzeSelectedSession());
 
-        exportReportButton = createStyledButton("Export Clinical Report (.pdf)", new Color(71, 85, 105));
+        addAnnotationButton = createStyledButton("Add Clinical Annotation", ACCENT_BLUE);
+        addAnnotationButton.addActionListener(e -> onAddClinicalAnnotationClicked());
+
+        exportReportButton = createStyledButton("Export Clinical Report (.pdf)", PRIMARY_BLUE);
         exportReportButton.setEnabled(false);
         exportReportButton.addActionListener(e -> exportClinicalReport());
 
         actionBar.add(analyzeSessionButton);
+        actionBar.add(addAnnotationButton);
         actionBar.add(exportReportButton);
         bottomCard.add(actionBar, BorderLayout.NORTH);
 
         JSplitPane analysisSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-        analysisSplit.setResizeWeight(0.42);
+        analysisSplit.setResizeWeight(0.38);
         analysisSplit.setBorder(null);
         analysisSplit.setOpaque(false);
 
@@ -200,19 +268,19 @@ public class DoctorGUI extends JFrame {
         leftReportContainer.setOpaque(false);
 
         riskBannerPanel = new JPanel(new BorderLayout(8, 0));
-        riskBannerPanel.setBackground(new Color(241, 245, 249));
+        riskBannerPanel.setBackground(INFO_BLUE_BG);
         riskBannerPanel.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(BORDER_GRAY, 1, true),
+                new LineBorder(INFO_BLUE_BORDER, 1, true),
                 new EmptyBorder(8, 12, 8, 12)
         ));
 
         riskStatusIconLabel = new JLabel("●");
         riskStatusIconLabel.setFont(new Font("SansSerif", Font.BOLD, 16));
-        riskStatusIconLabel.setForeground(new Color(148, 163, 184));
+        riskStatusIconLabel.setForeground(ACCENT_BLUE);
 
         riskStatusTextLabel = new JLabel("AWAITING SESSION ANALYSIS");
         riskStatusTextLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
-        riskStatusTextLabel.setForeground(new Color(71, 85, 105));
+        riskStatusTextLabel.setForeground(PRIMARY_BLUE);
 
         riskBannerPanel.add(riskStatusIconLabel, BorderLayout.WEST);
         riskBannerPanel.add(riskStatusTextLabel, BorderLayout.CENTER);
@@ -222,7 +290,7 @@ public class DoctorGUI extends JFrame {
         reportTextArea.setFont(new Font("Monospaced", Font.PLAIN, 12));
         reportTextArea.setBackground(new Color(250, 252, 255));
         reportTextArea.setBorder(new EmptyBorder(8, 8, 8, 8));
-        reportTextArea.setText("Select a session above and click 'Analyze Selected Session'\nto inspect ECG/ACC signals and seizure risk indicators.");
+        reportTextArea.setText("Select a session above and click 'Analyze Selected Session'\nto inspect ECG/ACC signals, clinical annotations, and risk indicators.");
 
         reportScroll = new JScrollPane(reportTextArea);
         reportScroll.setBorder(new LineBorder(BORDER_GRAY, 1));
@@ -243,7 +311,118 @@ public class DoctorGUI extends JFrame {
         add(rootPanel);
     }
 
-    // --- LIVE EMERGENCY DISPATCH LISTENER (POLLS EVERY 2 SECONDS) ---
+    // --- PROGRAMMATIC VECTOR LOGO (ZERO EXTERNAL ASSETS / COPYRIGHT SAFE) ---
+
+    private static Icon createNeuroMonitorLogo(int size) {
+        return new Icon() {
+            @Override
+            public void paintIcon(Component c, Graphics g, int x, int y) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+                g2.setColor(new Color(255, 255, 255, 35));
+                g2.fillRoundRect(x, y, size, size, 12, 12);
+                g2.setColor(new Color(190, 220, 255));
+                g2.setStroke(new BasicStroke(1.6f));
+                g2.drawRoundRect(x + 1, y + 1, size - 2, size - 2, 12, 12);
+
+                int midY = y + size / 2 + 2;
+                int[] px = {
+                        x + 6,
+                        x + (int) (size * 0.28),
+                        x + (int) (size * 0.38),
+                        x + (int) (size * 0.48),
+                        x + (int) (size * 0.58),
+                        x + (int) (size * 0.68),
+                        x + size - 6
+                };
+                int[] py = {
+                        midY,
+                        midY,
+                        y + (int) (size * 0.22),
+                        y + (int) (size * 0.78),
+                        y + (int) (size * 0.34),
+                        midY,
+                        midY
+                };
+                g2.setColor(Color.WHITE);
+                g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.drawPolyline(px, py, px.length);
+
+                g2.setColor(new Color(252, 165, 165));
+                g2.fillOval(px[2] - 3, py[2] - 3, 6, 6);
+
+                g2.dispose();
+            }
+
+            @Override
+            public int getIconWidth() {
+                return size;
+            }
+
+            @Override
+            public int getIconHeight() {
+                return size;
+            }
+        };
+    }
+
+    // --- COHESIVE IN-UI CLINICAL NOTIFICATION HELPER ---
+
+    private void showDoctorBannerNotice(String headline, String details, boolean isWarning) {
+        if (hasActiveEmergency) {
+            return; // Keep active seizure dispatch visible until acknowledged
+        }
+        if (isWarning) {
+            emergencyDispatchCard.setBackground(RISK_MOD_BG);
+            emergencyDispatchCard.setBorder(BorderFactory.createCompoundBorder(
+                    new LineBorder(RISK_MOD_FG, 1, true),
+                    new EmptyBorder(9, 14, 9, 14)
+            ));
+            emergencyHeadlineLabel.setForeground(RISK_MOD_FG);
+        } else {
+            emergencyDispatchCard.setBackground(INFO_BLUE_BG);
+            emergencyDispatchCard.setBorder(BorderFactory.createCompoundBorder(
+                    new LineBorder(ACCENT_BLUE, 1, true),
+                    new EmptyBorder(9, 14, 9, 14)
+            ));
+            emergencyHeadlineLabel.setForeground(PRIMARY_BLUE);
+        }
+        emergencyHeadlineLabel.setText(headline);
+        emergencyDetailsLabel.setForeground(new Color(51, 65, 85));
+        emergencyDetailsLabel.setText(details);
+    }
+
+    // --- TCP NETWORK COMMUNICATION HELPER ---
+
+    private List<String> sendNetworkQuery(String command, String endMarker) throws Exception {
+        List<String> lines = new ArrayList<>();
+        try (Socket socket = new Socket(SERVER_HOST, SERVER_PORT);
+             PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
+             BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()))) {
+
+            out.println(command);
+            out.flush();
+
+            if (endMarker == null) {
+                String singleReply = in.readLine();
+                if (singleReply != null) {
+                    lines.add(singleReply);
+                }
+            } else {
+                String line;
+                while ((line = in.readLine()) != null) {
+                    if (endMarker.equals(line)) {
+                        break;
+                    }
+                    lines.add(line);
+                }
+            }
+        }
+        return lines;
+    }
+
+    // --- IN-UI LIVE EMERGENCY DISPATCH LISTENER (POLLS SERVER EVERY 2 SECONDS) ---
 
     private void startEmergencyMonitor() {
         emergencyPollingTimer = new Timer(2000, e -> checkIncomingEmergencies());
@@ -251,44 +430,118 @@ public class DoctorGUI extends JFrame {
     }
 
     private void checkIncomingEmergencies() {
-        String selectSql = "SELECT id, patient_id, session_id, alert_time, bpm, std_dev_svm "
-                + "FROM alerts WHERE acknowledged = 0 ORDER BY id ASC LIMIT 1";
+        try {
+            List<String> reply = sendNetworkQuery("POLL_ALERT", null);
+            if (!reply.isEmpty() && reply.get(0).startsWith("ALERT_FOUND;")) {
+                String[] parts = reply.get(0).split(";");
+                if (parts.length >= 6) {
+                    String patientId = parts[1];
+                    String sessionId = parts[2];
+                    String alertTime = parts[3];
+                    double bpm = Double.parseDouble(parts[4].replace(",", "."));
+                    double svm = Double.parseDouble(parts[5].replace(",", "."));
 
-        try (Connection conn = DatabaseManager.connect();
-             PreparedStatement pstmt = conn.prepareStatement(selectSql);
-             ResultSet rs = pstmt.executeQuery()) {
+                    Toolkit.getDefaultToolkit().beep();
+                    hasActiveEmergency = true;
 
-            if (rs.next()) {
-                int alertId = rs.getInt("id");
-                String patientId = rs.getString("patient_id");
-                String sessionId = rs.getString("session_id");
-                String alertTime = rs.getString("alert_time");
-                double bpm = rs.getDouble("bpm");
-                double svm = rs.getDouble("std_dev_svm");
+                    if (patientId.startsWith("PATIENT_")) {
+                        patientIdField.setText(patientId.substring("PATIENT_".length()));
+                    }
 
-                try (PreparedStatement updateStmt = conn.prepareStatement(
-                        "UPDATE alerts SET acknowledged = 1 WHERE id = ?")) {
-                    updateStmt.setInt(1, alertId);
-                    updateStmt.executeUpdate();
+                    emergencyDispatchCard.setBackground(RISK_HIGH_BG);
+                    emergencyDispatchCard.setBorder(BorderFactory.createCompoundBorder(
+                            new LineBorder(RISK_HIGH_FG, 2, true),
+                            new EmptyBorder(9, 14, 9, 14)
+                    ));
+                    emergencyHeadlineLabel.setForeground(RISK_HIGH_FG);
+                    emergencyHeadlineLabel.setText("CRITICAL SEIZURE DISPATCH  |  Patient: " + patientId + "  |  Time: " + alertTime);
+
+                    emergencyDetailsLabel.setForeground(new Color(127, 29, 29));
+                    emergencyDetailsLabel.setText(String.format(
+                            "Session: %s   |   Heart Rate: %.1f BPM   |   Movement StdDev: %.3f g   —   Immediate clinical review required!",
+                            sessionId, bpm, svm));
+                    acknowledgeAlertButton.setVisible(true);
+
+                    loadPatientData(false);
+                    updateRiskBanner("HIGH");
                 }
-
-                Toolkit.getDefaultToolkit().beep();
-                updateRiskBanner("HIGH");
-                loadPatientData(false);
-
-                JOptionPane.showMessageDialog(this,
-                        "INCOMING EMERGENCY SEIZURE DISPATCH!\n\n"
-                                + "Automatic 10-second sliding window detected an ongoing seizure.\n"
-                                + "Patient ID:  " + patientId + "\n"
-                                + "Session ID:  " + sessionId + "\n"
-                                + "Timestamp:   " + alertTime + "\n"
-                                + String.format("Heart Rate:  %.1f BPM  |  Movement StdDev: %.2f g\n\n", bpm, svm)
-                                + "Emergency medical response & caregiver notification triggered.",
-                        "LIVE EMERGENCY DISPATCH - HIGH RISK",
-                        JOptionPane.ERROR_MESSAGE);
             }
         } catch (Exception ignored) {
-            // Database may not be initialized yet before server starts
+            // Server may not be started yet
+        }
+    }
+
+    private void clearEmergencyBanner() {
+        hasActiveEmergency = false;
+        emergencyDispatchCard.setBackground(INFO_BLUE_BG);
+        emergencyDispatchCard.setBorder(BorderFactory.createCompoundBorder(
+                new LineBorder(INFO_BLUE_BORDER, 1, true),
+                new EmptyBorder(9, 14, 9, 14)
+        ));
+        emergencyHeadlineLabel.setForeground(PRIMARY_BLUE);
+        emergencyHeadlineLabel.setText("CLINICAL TELEMETRY MONITOR  |  Alert Acknowledged");
+        emergencyDetailsLabel.setForeground(new Color(51, 65, 85));
+        emergencyDetailsLabel.setText("Listening for real-time 10-second sliding window emergency dispatches from patient portals...");
+        acknowledgeAlertButton.setVisible(false);
+    }
+
+    // --- DOCTOR CLINICAL ANNOTATION FEATURE ---
+
+    private void onAddClinicalAnnotationClicked() {
+        int selectedRow = sessionsTable.getSelectedRow();
+        if (selectedRow == -1) {
+            showDoctorBannerNotice(
+                    "CLINICAL ACTION REQUIRED  |  No Session Selected",
+                    "Please select a recorded telemetry session in the table above before adding a clinical annotation.",
+                    true
+            );
+            return;
+        }
+
+        String patientId = getValidatedPatientId();
+        if (patientId == null) {
+            return;
+        }
+        String sessionId = (String) sessionsTableModel.getValueAt(selectedRow, 0);
+
+        JPanel inputCard = new JPanel(new BorderLayout(0, 6));
+        JLabel promptLbl = new JLabel("Clinical Observation for " + patientId + " (" + sessionId + "):");
+        promptLbl.setFont(new Font("SansSerif", Font.BOLD, 12));
+        promptLbl.setForeground(PRIMARY_BLUE);
+        JTextField noteInput = new JTextField(28);
+        inputCard.add(promptLbl, BorderLayout.NORTH);
+        inputCard.add(noteInput, BorderLayout.CENTER);
+
+        int opt = JOptionPane.showConfirmDialog(
+                this,
+                inputCard,
+                "NeuroMonitor - Add Clinical Annotation",
+                JOptionPane.OK_CANCEL_OPTION,
+                JOptionPane.PLAIN_MESSAGE
+        );
+
+        String comment = (opt == JOptionPane.OK_OPTION) ? noteInput.getText() : null;
+        if (comment != null && !comment.trim().isEmpty()) {
+            String noteTime = LocalDateTime.now().format(DATE_FORMATTER);
+            String safeComment = comment.trim().replace(";", ",");
+            String message = "ADD_CLINICAL_NOTE;" + patientId + ";" + sessionId + ";" + noteTime + ";" + safeComment;
+
+            try {
+                sendNetworkQuery(message, null);
+                statusLabel.setText("Clinical annotation saved for " + sessionId);
+                showDoctorBannerNotice(
+                        "CLINICAL ANNOTATION SAVED  |  " + patientId + " (" + sessionId + ")",
+                        "Recorded at " + noteTime + ": \"" + safeComment + "\"",
+                        false
+                );
+                analyzeSelectedSession();
+            } catch (Exception e) {
+                showDoctorBannerNotice(
+                        "NETWORK ERROR  |  Annotation Not Saved",
+                        "Unable to reach Hospital Server (" + SERVER_HOST + ":" + SERVER_PORT + "): " + e.getMessage(),
+                        true
+                );
+            }
         }
     }
 
@@ -297,10 +550,11 @@ public class DoctorGUI extends JFrame {
     private String getValidatedPatientId() {
         String raw = patientIdField.getText().trim();
         if (!raw.matches("\\d+")) {
-            JOptionPane.showMessageDialog(this,
-                    "Please enter a valid numeric Patient ID (digits only, e.g., 01).",
-                    "Input Error",
-                    JOptionPane.WARNING_MESSAGE);
+            showDoctorBannerNotice(
+                    "INVALID PATIENT ID FORMAT",
+                    "Please enter numeric digits only (for example, 01 for PATIENT_01).",
+                    true
+            );
             return null;
         }
         int num = Integer.parseInt(raw);
@@ -342,13 +596,13 @@ public class DoctorGUI extends JFrame {
     }
 
     private void resetRiskBanner() {
-        riskBannerPanel.setBackground(new Color(241, 245, 249));
+        riskBannerPanel.setBackground(INFO_BLUE_BG);
         riskBannerPanel.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(BORDER_GRAY, 1, true),
+                new LineBorder(INFO_BLUE_BORDER, 1, true),
                 new EmptyBorder(8, 12, 8, 12)
         ));
-        riskStatusIconLabel.setForeground(new Color(148, 163, 184));
-        riskStatusTextLabel.setForeground(new Color(71, 85, 105));
+        riskStatusIconLabel.setForeground(ACCENT_BLUE);
+        riskStatusTextLabel.setForeground(PRIMARY_BLUE);
         riskStatusTextLabel.setText("AWAITING SESSION ANALYSIS");
         reportScroll.setBorder(new LineBorder(BORDER_GRAY, 1));
     }
@@ -421,9 +675,9 @@ public class DoctorGUI extends JFrame {
         });
     }
 
-    // --- DATABASE AND ANALYSIS LOGIC ---
+    // --- NETWORK DATA LOADING AND SESSION ANALYSIS ---
 
-    private void loadPatientData(boolean showNotFoundPopup) {
+    private void loadPatientData(boolean showNotFoundNotice) {
         String patientId = getValidatedPatientId();
         if (patientId == null) {
             return;
@@ -437,49 +691,35 @@ public class DoctorGUI extends JFrame {
         lastAnalyzedSessionId = null;
         lastAnalyzedPatientId = null;
 
-        String journalQuery = "SELECT entry_date, aura, sleep_hours, stress_level, notes "
-                + "FROM journals WHERE patient_id = ? ORDER BY id DESC";
-
-        try (Connection conn = DatabaseManager.connect();
-             PreparedStatement pstmt = conn.prepareStatement(journalQuery)) {
-
-            pstmt.setString(1, patientId);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    String date = rs.getString("entry_date");
-                    boolean aura = rs.getInt("aura") == 1;
-                    double sleep = rs.getDouble("sleep_hours");
-                    int stress = rs.getInt("stress_level");
-                    String notes = rs.getString("notes");
-
+        try {
+            List<String> journalRows = sendNetworkQuery("GET_JOURNALS;" + patientId, "END_JOURNALS");
+            for (String row : journalRows) {
+                String[] parts = row.split(";", 6);
+                if (parts.length >= 6) {
+                    String date = parts[1];
+                    boolean aura = "1".equals(parts[2]);
+                    double sleep = Double.parseDouble(parts[3]);
+                    int stress = Integer.parseInt(parts[4]);
+                    String notes = parts[5];
                     journalTableModel.addRow(new Object[]{date, aura ? "YES" : "NO", sleep, stress, notes});
                 }
             }
-        } catch (Exception e) {
-            JOptionPane.showMessageDialog(this, "Failed to load journals: " + e.getMessage(), "Database Error", JOptionPane.ERROR_MESSAGE);
-            return;
-        }
 
-        String sessionQuery = "SELECT session_id, start_time, end_time "
-                + "FROM sessions WHERE patient_id = ? ORDER BY start_time DESC";
-
-        try (Connection conn = DatabaseManager.connect();
-             PreparedStatement pstmt = conn.prepareStatement(sessionQuery)) {
-
-            pstmt.setString(1, patientId);
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    String sessionId = rs.getString("session_id");
-                    String start = rs.getString("start_time");
-                    String end = rs.getString("end_time");
-                    if (end == null || end.isEmpty()) {
-                        end = "In Progress / Interrupted";
-                    }
-                    sessionsTableModel.addRow(new Object[]{sessionId, start, end});
+            List<String> sessionRows = sendNetworkQuery("GET_SESSIONS;" + patientId, "END_SESSIONS");
+            for (String row : sessionRows) {
+                String[] parts = row.split(";", 4);
+                if (parts.length >= 4) {
+                    sessionsTableModel.addRow(new Object[]{parts[1], parts[2], parts[3]});
                 }
             }
         } catch (Exception e) {
-            JOptionPane.showMessageDialog(this, "Failed to load sessions: " + e.getMessage(), "Database Error", JOptionPane.ERROR_MESSAGE);
+            if (showNotFoundNotice) {
+                showDoctorBannerNotice(
+                        "SERVER CONNECTION ERROR  |  " + SERVER_HOST + ":" + SERVER_PORT,
+                        "Ensure HospitalServer is running before querying patient records. Details: " + e.getMessage(),
+                        true
+                );
+            }
             return;
         }
 
@@ -491,25 +731,36 @@ public class DoctorGUI extends JFrame {
             statusLabel.setForeground(new Color(185, 28, 28));
             reportTextArea.setText("Patient ID '" + patientId + "' does not exist in the hospital database.\n"
                     + "No symptom diaries or telemetry sessions have been recorded for this ID.");
-            if (showNotFoundPopup) {
-                JOptionPane.showMessageDialog(this,
-                        "Patient '" + patientId + "' does not exist in the database.\n"
-                                + "Please check the numeric Patient ID and try again.",
-                        "Patient Not Found",
-                        JOptionPane.WARNING_MESSAGE);
+            if (showNotFoundNotice) {
+                showDoctorBannerNotice(
+                        "PATIENT RECORD NOT FOUND  |  " + patientId,
+                        "No symptom diaries or recorded telemetry sessions exist for this ID in hospital.db.",
+                        true
+                );
             }
         } else {
             statusLabel.setText("Loaded " + journalCount + " journals, "
                     + sessionCount + " sessions for " + patientId);
             statusLabel.setForeground(new Color(90, 105, 125));
             reportTextArea.setText("Data loaded for " + patientId + ".\nSelect a session above and click 'Analyze Selected Session'.");
+            if (showNotFoundNotice) {
+                showDoctorBannerNotice(
+                        "PATIENT RECORDS LOADED  |  " + patientId,
+                        "Retrieved " + journalCount + " symptom entries and " + sessionCount + " telemetry sessions.",
+                        false
+                );
+            }
         }
     }
 
     private void analyzeSelectedSession() {
         int selectedRow = sessionsTable.getSelectedRow();
         if (selectedRow == -1) {
-            JOptionPane.showMessageDialog(this, "Please highlight a session in the table first.", "Selection Needed", JOptionPane.INFORMATION_MESSAGE);
+            showDoctorBannerNotice(
+                    "CLINICAL ACTION REQUIRED  |  No Session Selected",
+                    "Highlight a telemetry session in the table above, then click 'Analyze Selected Session'.",
+                    true
+            );
             return;
         }
 
@@ -519,23 +770,18 @@ public class DoctorGUI extends JFrame {
         }
         String sessionId = (String) sessionsTableModel.getValueAt(selectedRow, 0);
 
-        String query = "SELECT elapsed_ms, acc_x, acc_y, acc_z, ecg_raw "
-                + "FROM biosignals WHERE session_id = ? ORDER BY id ASC";
-
         List<SignalProcessor.ProcessedSample> samples = new ArrayList<>();
 
-        try (Connection conn = DatabaseManager.connect();
-             PreparedStatement pstmt = conn.prepareStatement(query)) {
-
-            pstmt.setString(1, sessionId);
-
-            try (ResultSet rs = pstmt.executeQuery()) {
-                while (rs.next()) {
-                    long elapsedMs = rs.getLong("elapsed_ms");
-                    int accXRaw = rs.getInt("acc_x");
-                    int accYRaw = rs.getInt("acc_y");
-                    int accZRaw = rs.getInt("acc_z");
-                    int ecgRaw = rs.getInt("ecg_raw");
+        try {
+            List<String> signalRows = sendNetworkQuery("GET_SIGNALS;" + sessionId, "END_SIGNALS");
+            for (String row : signalRows) {
+                String[] parts = row.split(";");
+                if (parts.length >= 6) {
+                    long elapsedMs = Long.parseLong(parts[1]);
+                    int accXRaw = Integer.parseInt(parts[2]);
+                    int accYRaw = Integer.parseInt(parts[3]);
+                    int accZRaw = Integer.parseInt(parts[4]);
+                    int ecgRaw = Integer.parseInt(parts[5]);
 
                     double ax = SignalProcessor.rawToAccG(accXRaw);
                     double ay = SignalProcessor.rawToAccG(accYRaw);
@@ -557,9 +803,22 @@ public class DoctorGUI extends JFrame {
                 return;
             }
 
+            List<String> noteRows = sendNetworkQuery("GET_CLINICAL_NOTES;" + sessionId, "END_CLINICAL_NOTES");
+            StringBuilder notesSection = new StringBuilder("\n--- DOCTOR CLINICAL ANNOTATIONS ---\n");
+            if (noteRows.isEmpty()) {
+                notesSection.append("No clinical annotations recorded yet.\n");
+            } else {
+                for (String nRow : noteRows) {
+                    String[] nParts = nRow.split(";", 3);
+                    if (nParts.length >= 3) {
+                        notesSection.append("[").append(nParts[1]).append("] ").append(nParts[2]).append("\n");
+                    }
+                }
+            }
+
             SignalProcessor.SeizureReport report = SignalProcessor.analyzeSession(samples);
             reportTextArea.setText("Patient: " + patientId
-                    + "\nSession: " + sessionId + "\n\n" + report.toString());
+                    + "\nSession: " + sessionId + "\n\n" + report.toString() + notesSection);
             chartPanel.setSamples(samples);
 
             updateRiskBanner(report.riskLevel);
@@ -567,19 +826,19 @@ public class DoctorGUI extends JFrame {
             lastAnalyzedPatientId = patientId;
             exportReportButton.setEnabled(true);
 
-            if ("HIGH".equalsIgnoreCase(report.riskLevel)) {
-                JOptionPane.showMessageDialog(this,
-                        "CRITICAL CLINICAL ALERT\n\n"
-                                + "Suspected Tonic-Clonic Seizure detected for " + patientId + ".\n"
-                                + String.format("Heart Rate: %.1f BPM  |  Movement Dispersion (StdDev): %.2f g\n\n",
-                                report.estimatedBpm, report.stdDevSvm)
-                                + "Immediate neurological review is recommended.",
-                        "Seizure Risk Alert - HIGH",
-                        JOptionPane.WARNING_MESSAGE);
-            }
+            showDoctorBannerNotice(
+                    "SESSION ANALYSIS COMPLETE  |  " + patientId + " (" + sessionId + ")",
+                    String.format(Locale.US, "Classification: %s  |  Estimated HR: %.1f BPM  |  Movement StdDev: %.3f g",
+                            report.riskLevel, report.estimatedBpm, report.stdDevSvm),
+                    "HIGH".equalsIgnoreCase(report.riskLevel)
+            );
 
         } catch (Exception e) {
-            JOptionPane.showMessageDialog(this, "Error analyzing session data: " + e.getMessage(), "Analysis Error", JOptionPane.ERROR_MESSAGE);
+            showDoctorBannerNotice(
+                    "SESSION ANALYSIS ERROR",
+                    "Error retrieving biosignal data over network: " + e.getMessage(),
+                    true
+            );
         }
     }
 
@@ -590,17 +849,23 @@ public class DoctorGUI extends JFrame {
 
         String patientId = (lastAnalyzedPatientId != null) ? lastAnalyzedPatientId : "PATIENT_01";
 
+        JPanel authPanel = new JPanel(new BorderLayout(0, 6));
+        authPanel.setBorder(new EmptyBorder(4, 4, 4, 4));
+        JLabel authHeader = new JLabel("CLINICAL REPORT AUTHORIZATION (" + patientId + ")");
+        authHeader.setFont(new Font("SansSerif", Font.BOLD, 13));
+        authHeader.setForeground(PRIMARY_BLUE);
+        JLabel authBody = new JLabel("<html>Session: <b>" + lastAnalyzedSessionId + "</b><br>"
+                + "Assessment: <b>" + riskStatusTextLabel.getText() + "</b><br><br>"
+                + "Authorize export of this official PDF report for Electronic Health Record (EHR) archive?</html>");
+        authPanel.add(authHeader, BorderLayout.NORTH);
+        authPanel.add(authBody, BorderLayout.CENTER);
+
         int doctorApproval = JOptionPane.showConfirmDialog(
                 this,
-                "CLINICAL REPORT AUTHORIZATION\n\n"
-                        + "Patient ID: " + patientId + "\n"
-                        + "Session ID: " + lastAnalyzedSessionId + "\n"
-                        + "Assessment: " + riskStatusTextLabel.getText() + "\n\n"
-                        + "Do you confirm and authorize the export of this official PDF report\n"
-                        + "for inclusion in the patient's medical record?",
-                "Confirm PDF Clinical Report",
+                authPanel,
+                "NeuroMonitor - Confirm PDF Clinical Report",
                 JOptionPane.YES_NO_OPTION,
-                JOptionPane.QUESTION_MESSAGE
+                JOptionPane.PLAIN_MESSAGE
         );
 
         if (doctorApproval != JOptionPane.YES_OPTION) {
@@ -635,15 +900,17 @@ public class DoctorGUI extends JFrame {
 
                 writeSimplePdf(fileToSave, lines);
 
-                JOptionPane.showMessageDialog(this,
-                        "Official PDF clinical report saved successfully:\n" + fileToSave.getAbsolutePath(),
-                        "PDF Export Complete",
-                        JOptionPane.INFORMATION_MESSAGE);
+                showDoctorBannerNotice(
+                        "OFFICIAL PDF CLINICAL REPORT EXPORTED",
+                        "Saved EHR report: " + fileToSave.getName(),
+                        false
+                );
             } catch (Exception ex) {
-                JOptionPane.showMessageDialog(this,
-                        "Failed to generate PDF report: " + ex.getMessage(),
-                        "PDF Export Error",
-                        JOptionPane.ERROR_MESSAGE);
+                showDoctorBannerNotice(
+                        "PDF EXPORT ERROR",
+                        "Failed to generate clinical PDF report: " + ex.getMessage(),
+                        true
+                );
             }
         }
     }
@@ -719,94 +986,316 @@ public class DoctorGUI extends JFrame {
         }
     }
 
-    // --- CUSTOM CHART PANEL FOR ECG AND ACCELEROMETER WAVEFORMS ---
+    // --- INTERACTIVE ZOOMABLE & SCROLLABLE BIOSIGNAL VIEWER ---
     private static class SignalChartPanel extends JPanel {
         private List<SignalProcessor.ProcessedSample> samples = new ArrayList<>();
+        private int startIndex = 0;
+        private int windowSize = 300;
+        private int hoverX = -1;
+        private int lastDragX = -1;
+        private boolean updatingScrollBar = false;
+
+        private final WaveformCanvas canvas;
+        private final JScrollBar scrollBar;
+        private final JLabel zoomInfoLabel;
+        private final JLabel inspectorLabel;
 
         public SignalChartPanel() {
+            super(new BorderLayout(0, 0));
             setBackground(Color.WHITE);
             setBorder(new LineBorder(BORDER_GRAY, 1));
+
+            JPanel toolbar = new JPanel(new BorderLayout(8, 0));
+            toolbar.setBackground(INFO_BLUE_BG);
+            toolbar.setBorder(BorderFactory.createCompoundBorder(
+                    BorderFactory.createMatteBorder(0, 0, 1, 0, INFO_BLUE_BORDER),
+                    new EmptyBorder(4, 8, 4, 8)
+            ));
+
+            JPanel zoomButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
+            zoomButtons.setOpaque(false);
+
+            JButton zoomInBtn = createMiniButton("Zoom +");
+            JButton zoomOutBtn = createMiniButton("Zoom -");
+            JButton resetBtn = createMiniButton("Reset");
+
+            zoomInBtn.addActionListener(e -> zoom(0.65));
+            zoomOutBtn.addActionListener(e -> zoom(1.50));
+            resetBtn.addActionListener(e -> resetView());
+
+            zoomInfoLabel = new JLabel("1.0x");
+            zoomInfoLabel.setFont(new Font("SansSerif", Font.BOLD, 11));
+            zoomInfoLabel.setForeground(PRIMARY_BLUE);
+            zoomInfoLabel.setBorder(new EmptyBorder(0, 4, 0, 4));
+
+            zoomButtons.add(zoomInBtn);
+            zoomButtons.add(zoomOutBtn);
+            zoomButtons.add(resetBtn);
+            zoomButtons.add(zoomInfoLabel);
+
+            inspectorLabel = new JLabel("Hover or drag waveform to inspect & pan");
+            inspectorLabel.setFont(new Font("Monospaced", Font.PLAIN, 11));
+            inspectorLabel.setForeground(PRIMARY_BLUE);
+
+            toolbar.add(zoomButtons, BorderLayout.WEST);
+            toolbar.add(inspectorLabel, BorderLayout.EAST);
+
+            canvas = new WaveformCanvas();
+            scrollBar = new JScrollBar(JScrollBar.HORIZONTAL, 0, 100, 0, 100);
+            scrollBar.setEnabled(false);
+            scrollBar.addAdjustmentListener(e -> {
+                if (!updatingScrollBar && !samples.isEmpty()) {
+                    startIndex = scrollBar.getValue();
+                    canvas.repaint();
+                }
+            });
+
+            add(toolbar, BorderLayout.NORTH);
+            add(canvas, BorderLayout.CENTER);
+            add(scrollBar, BorderLayout.SOUTH);
+        }
+
+        private JButton createMiniButton(String text) {
+            JButton b = new JButton(text);
+            b.setFont(new Font("SansSerif", Font.BOLD, 11));
+            b.setForeground(PRIMARY_BLUE);
+            b.setMargin(new Insets(2, 7, 2, 7));
+            b.setFocusPainted(false);
+            b.setCursor(new Cursor(Cursor.HAND_CURSOR));
+            return b;
         }
 
         public void setSamples(List<SignalProcessor.ProcessedSample> samples) {
-            this.samples = samples;
-            repaint();
+            this.samples = (samples != null) ? samples : new ArrayList<>();
+            resetView();
         }
 
         public void clearData() {
             this.samples = new ArrayList<>();
-            repaint();
+            this.startIndex = 0;
+            this.windowSize = 300;
+            this.hoverX = -1;
+            inspectorLabel.setText("Hover or drag waveform to inspect & pan");
+            zoomInfoLabel.setText("1.0x");
+            scrollBar.setEnabled(false);
+            canvas.repaint();
         }
 
-        @Override
-        protected void paintComponent(Graphics g) {
-            super.paintComponent(g);
-            Graphics2D g2 = (Graphics2D) g;
-            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
-
-            int w = getWidth();
-            int h = getHeight();
-
-            if (samples == null || samples.size() < 2) {
-                g2.setColor(Color.GRAY);
-                g2.setFont(new Font("SansSerif", Font.ITALIC, 12));
-                String placeholder = "Select a session and click Analyze to plot ECG & Movement";
-                FontMetrics fm = g2.getFontMetrics();
-                int textX = Math.max(12, (w - fm.stringWidth(placeholder)) / 2);
-                g2.drawString(placeholder, textX, h / 2);
+        private void resetView() {
+            if (samples.isEmpty()) {
+                clearData();
                 return;
             }
+            windowSize = samples.size();
+            startIndex = 0;
+            syncScrollBar();
+            canvas.repaint();
+        }
 
-            int midY = h / 2;
-            g2.setColor(new Color(225, 230, 238));
-            g2.drawLine(10, midY, w - 10, midY);
-
-            g2.setFont(new Font("SansSerif", Font.BOLD, 11));
-            g2.setColor(new Color(210, 35, 45));
-            g2.drawString("ECG Signal (mV)", 14, 18);
-
-            g2.setColor(new Color(30, 90, 200));
-            g2.drawString("Accelerometer Magnitude SVM (g)", 14, midY + 18);
-
-            double minEcg = Double.MAX_VALUE, maxEcg = -Double.MAX_VALUE;
-            double minSvm = Double.MAX_VALUE, maxSvm = -Double.MAX_VALUE;
-
-            int startIdx = Math.max(0, samples.size() - 600);
-            List<SignalProcessor.ProcessedSample> visible = samples.subList(startIdx, samples.size());
-
-            for (SignalProcessor.ProcessedSample s : visible) {
-                if (s.ecgMv < minEcg) minEcg = s.ecgMv;
-                if (s.ecgMv > maxEcg) maxEcg = s.ecgMv;
-                if (s.svm < minSvm) minSvm = s.svm;
-                if (s.svm > maxSvm) maxSvm = s.svm;
+        private void zoom(double factor) {
+            if (samples.size() < 2) {
+                return;
             }
-            if (maxEcg - minEcg < 0.01) { maxEcg += 0.5; minEcg -= 0.5; }
-            if (maxSvm - minSvm < 0.01) { maxSvm += 0.5; minSvm -= 0.5; }
+            int centerIndex = startIndex + windowSize / 2;
+            int minWindow = Math.min(40, samples.size());
+            int newWindow = (int) Math.round(windowSize * factor);
+            newWindow = Math.max(minWindow, Math.min(samples.size(), newWindow));
 
-            int padX = 14;
-            int plotW = w - 2 * padX;
-            int topH = midY - 30;
-            int botH = (h - midY) - 30;
+            windowSize = newWindow;
+            startIndex = Math.max(0, Math.min(samples.size() - windowSize, centerIndex - windowSize / 2));
+            syncScrollBar();
+            canvas.repaint();
+        }
 
-            g2.setStroke(new BasicStroke(1.6f));
+        private void syncScrollBar() {
+            if (samples.isEmpty()) {
+                return;
+            }
+            updatingScrollBar = true;
+            int total = samples.size();
+            windowSize = Math.max(1, Math.min(total, windowSize));
+            startIndex = Math.max(0, Math.min(total - windowSize, startIndex));
 
-            for (int i = 0; i < visible.size() - 1; i++) {
-                int x1 = padX + (int) ((double) i / (visible.size() - 1) * plotW);
-                int x2 = padX + (int) ((double) (i + 1) / (visible.size() - 1) * plotW);
+            scrollBar.setEnabled(windowSize < total);
+            scrollBar.setValues(startIndex, windowSize, 0, total);
+            scrollBar.setBlockIncrement(Math.max(1, windowSize / 2));
+            scrollBar.setUnitIncrement(Math.max(1, windowSize / 15));
 
-                double normEcg1 = (visible.get(i).ecgMv - minEcg) / (maxEcg - minEcg);
-                double normEcg2 = (visible.get(i + 1).ecgMv - minEcg) / (maxEcg - minEcg);
-                int yEcg1 = (midY - 8) - (int) (normEcg1 * topH);
-                int yEcg2 = (midY - 8) - (int) (normEcg2 * topH);
-                g2.setColor(new Color(215, 40, 50));
-                g2.drawLine(x1, yEcg1, x2, yEcg2);
+            double zoomFactor = (double) total / windowSize;
+            zoomInfoLabel.setText(String.format(Locale.US, "%.1fx", zoomFactor));
+            updatingScrollBar = false;
+        }
 
-                double normSvm1 = (visible.get(i).svm - minSvm) / (maxSvm - minSvm);
-                double normSvm2 = (visible.get(i + 1).svm - minSvm) / (maxSvm - minSvm);
-                int ySvm1 = (h - 8) - (int) (normSvm1 * botH);
-                int ySvm2 = (h - 8) - (int) (normSvm2 * botH);
-                g2.setColor(new Color(37, 99, 235));
-                g2.drawLine(x1, ySvm1, x2, ySvm2);
+        private class WaveformCanvas extends JPanel {
+            public WaveformCanvas() {
+                setBackground(Color.WHITE);
+                setCursor(new Cursor(Cursor.CROSSHAIR_CURSOR));
+
+                addMouseWheelListener(e -> {
+                    if (samples.size() < 2) return;
+                    if (e.getWheelRotation() < 0) {
+                        zoom(0.80);
+                    } else {
+                        zoom(1.25);
+                    }
+                });
+
+                addMouseListener(new MouseAdapter() {
+                    @Override
+                    public void mousePressed(MouseEvent e) {
+                        lastDragX = e.getX();
+                    }
+
+                    @Override
+                    public void mouseExited(MouseEvent e) {
+                        hoverX = -1;
+                        if (!samples.isEmpty()) {
+                            inspectorLabel.setText("Wheel/Buttons: Zoom | Drag: Pan | Hover: Inspect");
+                        }
+                        repaint();
+                    }
+                });
+
+                addMouseMotionListener(new MouseMotionAdapter() {
+                    @Override
+                    public void mouseMoved(MouseEvent e) {
+                        hoverX = e.getX();
+                        repaint();
+                    }
+
+                    @Override
+                    public void mouseDragged(MouseEvent e) {
+                        if (samples.size() < 2 || windowSize >= samples.size()) {
+                            return;
+                        }
+                        int dx = e.getX() - lastDragX;
+                        lastDragX = e.getX();
+                        int plotW = Math.max(1, getWidth() - 28);
+                        int deltaSamples = (int) Math.round((-dx / (double) plotW) * windowSize);
+                        if (deltaSamples != 0) {
+                            startIndex = Math.max(0, Math.min(samples.size() - windowSize, startIndex + deltaSamples));
+                            syncScrollBar();
+                            hoverX = e.getX();
+                            repaint();
+                        }
+                    }
+                });
+            }
+
+            @Override
+            protected void paintComponent(Graphics g) {
+                super.paintComponent(g);
+                Graphics2D g2 = (Graphics2D) g;
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+                int w = getWidth();
+                int h = getHeight();
+
+                if (samples == null || samples.size() < 2) {
+                    g2.setColor(Color.GRAY);
+                    g2.setFont(new Font("SansSerif", Font.ITALIC, 12));
+                    String placeholder = "Select a session and click Analyze to plot ECG & Movement";
+                    FontMetrics fm = g2.getFontMetrics();
+                    int textX = Math.max(12, (w - fm.stringWidth(placeholder)) / 2);
+                    g2.drawString(placeholder, textX, h / 2);
+                    return;
+                }
+
+                int endIdx = Math.min(samples.size(), startIndex + windowSize);
+                List<SignalProcessor.ProcessedSample> visible = samples.subList(startIndex, endIdx);
+                if (visible.size() < 2) {
+                    return;
+                }
+
+                int midY = h / 2;
+                g2.setColor(new Color(225, 230, 238));
+                g2.drawLine(10, midY, w - 10, midY);
+
+                int padX = 14;
+                int plotW = w - 2 * padX;
+                g2.setColor(new Color(241, 245, 249));
+                for (int grid = 1; grid < 5; grid++) {
+                    int gx = padX + (plotW * grid) / 5;
+                    g2.drawLine(gx, 22, gx, h - 18);
+                }
+
+                double startSec = visible.get(0).elapsedMs / 1000.0;
+                double endSec = visible.get(visible.size() - 1).elapsedMs / 1000.0;
+
+                g2.setFont(new Font("SansSerif", Font.BOLD, 11));
+                g2.setColor(new Color(210, 35, 45));
+                g2.drawString("ECG Signal (mV)", 14, 16);
+
+                g2.setColor(PRIMARY_BLUE);
+                g2.drawString("Accelerometer Magnitude SVM (g)", 14, midY + 16);
+
+                g2.setFont(new Font("Monospaced", Font.PLAIN, 10));
+                g2.setColor(new Color(100, 116, 139));
+                String rangeStr = String.format(Locale.US, "Window: %.2fs - %.2fs (%d samples)",
+                        startSec, endSec, visible.size());
+                FontMetrics fm = g2.getFontMetrics();
+                g2.drawString(rangeStr, Math.max(14, w - fm.stringWidth(rangeStr) - 14), 16);
+
+                double minEcg = Double.MAX_VALUE, maxEcg = -Double.MAX_VALUE;
+                double minSvm = Double.MAX_VALUE, maxSvm = -Double.MAX_VALUE;
+
+                for (SignalProcessor.ProcessedSample s : visible) {
+                    if (s.ecgMv < minEcg) minEcg = s.ecgMv;
+                    if (s.ecgMv > maxEcg) maxEcg = s.ecgMv;
+                    if (s.svm < minSvm) minSvm = s.svm;
+                    if (s.svm > maxSvm) maxSvm = s.svm;
+                }
+                if (maxEcg - minEcg < 0.01) { maxEcg += 0.5; minEcg -= 0.5; }
+                if (maxSvm - minSvm < 0.01) { maxSvm += 0.5; minSvm -= 0.5; }
+
+                int topH = midY - 28;
+                int botH = (h - midY) - 28;
+
+                g2.setStroke(new BasicStroke(1.6f));
+
+                for (int i = 0; i < visible.size() - 1; i++) {
+                    int x1 = padX + (int) ((double) i / (visible.size() - 1) * plotW);
+                    int x2 = padX + (int) ((double) (i + 1) / (visible.size() - 1) * plotW);
+
+                    double normEcg1 = (visible.get(i).ecgMv - minEcg) / (maxEcg - minEcg);
+                    double normEcg2 = (visible.get(i + 1).ecgMv - minEcg) / (maxEcg - minEcg);
+                    int yEcg1 = (midY - 8) - (int) (normEcg1 * topH);
+                    int yEcg2 = (midY - 8) - (int) (normEcg2 * topH);
+                    g2.setColor(new Color(215, 40, 50));
+                    g2.drawLine(x1, yEcg1, x2, yEcg2);
+
+                    double normSvm1 = (visible.get(i).svm - minSvm) / (maxSvm - minSvm);
+                    double normSvm2 = (visible.get(i + 1).svm - minSvm) / (maxSvm - minSvm);
+                    int ySvm1 = (h - 8) - (int) (normSvm1 * botH);
+                    int ySvm2 = (h - 8) - (int) (normSvm2 * botH);
+                    g2.setColor(ACCENT_BLUE);
+                    g2.drawLine(x1, ySvm1, x2, ySvm2);
+                }
+
+                if (hoverX >= padX && hoverX <= padX + plotW) {
+                    double ratio = (double) (hoverX - padX) / plotW;
+                    int idx = Math.max(0, Math.min(visible.size() - 1, (int) Math.round(ratio * (visible.size() - 1))));
+                    SignalProcessor.ProcessedSample hovered = visible.get(idx);
+
+                    int cx = padX + (int) ((double) idx / (visible.size() - 1) * plotW);
+                    g2.setColor(new Color(25, 75, 145, 160));
+                    g2.setStroke(new BasicStroke(1.0f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL, 0, new float[]{4}, 0));
+                    g2.drawLine(cx, 20, cx, h - 6);
+
+                    double normEcg = (hovered.ecgMv - minEcg) / (maxEcg - minEcg);
+                    int cyEcg = (midY - 8) - (int) (normEcg * topH);
+                    g2.setColor(new Color(215, 40, 50));
+                    g2.fillOval(cx - 4, cyEcg - 4, 8, 8);
+
+                    double normSvm = (hovered.svm - minSvm) / (maxSvm - minSvm);
+                    int cySvm = (h - 8) - (int) (normSvm * botH);
+                    g2.setColor(ACCENT_BLUE);
+                    g2.fillOval(cx - 4, cySvm - 4, 8, 8);
+
+                    inspectorLabel.setText(String.format(Locale.US,
+                            "t=%.2fs | ECG=%+.2f mV | SVM=%.2f g",
+                            hovered.elapsedMs / 1000.0, hovered.ecgMv, hovered.svm));
+                }
             }
         }
     }

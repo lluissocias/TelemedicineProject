@@ -12,6 +12,7 @@ import java.time.LocalDateTime;
 import java.time.format.DateTimeFormatter;
 import java.util.ArrayList;
 import java.util.LinkedList;
+import java.util.List;
 import java.util.Locale;
 import java.util.Vector;
 import hardware.BITalino;
@@ -30,15 +31,20 @@ public class PatientGUI extends JFrame {
     private static final int EVALUATION_STEP_SAMPLES = 50; // Evaluate every 1 second
     private static final int MIN_RECORDING_SECONDS = 11;
 
-    // Medical application color palette (matching DoctorGUI)
-    private static final Color PRIMARY_BLUE = new Color(25, 75, 145);
-    private static final Color ACCENT_BLUE = new Color(37, 99, 235);
+    // Sky-Blue / Cyan Patient Palette (distinct from DoctorGUI's deep navy blue)
+    private static final Color PRIMARY_TEAL = new Color(14, 116, 144);     // Rich Teal-Cyan Header (#0E7490)
+    private static final Color ACCENT_SKY = new Color(2, 132, 199);        // Bright Sky Blue Buttons (#0284C7)
+    private static final Color BANNER_SKY_BG = new Color(224, 242, 254);   // Soft Sky Banner (#E0F2FE)
+    private static final Color BANNER_SKY_BORDER = new Color(56, 189, 248);// Vivid Sky Border (#38BDF8)
     private static final Color SUCCESS_GREEN = new Color(16, 130, 85);
     private static final Color DANGER_RED = new Color(200, 45, 50);
+    private static final Color DANGER_BG = new Color(254, 226, 226);
+    private static final Color WARN_AMBER = new Color(180, 83, 9);
+    private static final Color WARN_BG = new Color(254, 243, 199);
     private static final Color NEUTRAL_GRAY = new Color(100, 115, 135);
-    private static final Color BG_LIGHT = new Color(243, 246, 251);
+    private static final Color BG_LIGHT = new Color(240, 249, 255);        // Soft Ice-Sky Background (#F0F9FF)
     private static final Color CARD_WHITE = Color.WHITE;
-    private static final Color BORDER_GRAY = new Color(215, 222, 232);
+    private static final Color BORDER_SKY = new Color(186, 230, 253);      // Light Sky Border (#BAE6FD)
 
     // CardLayout for single-window navigation (Login -> Portal)
     private final CardLayout cardLayout = new CardLayout();
@@ -48,6 +54,12 @@ public class PatientGUI extends JFrame {
 
     // Login components
     private JTextField loginIdInput;
+    private JLabel loginFeedbackLabel;
+
+    // Cohesive In-UI Patient Notification Banner
+    private JPanel portalNoticeBanner;
+    private JLabel portalNoticeTextLabel;
+    private Timer noticeAutoHideTimer;
 
     // Locked patient ID assigned after login
     private String assignedPatientId = "PATIENT_01";
@@ -68,6 +80,7 @@ public class PatientGUI extends JFrame {
     private JButton stopRecordingButton;
     private JLabel statusLabel;
     private JLabel timerLabel;
+    private LiveSignalChartPanel liveChartPanel;
 
     // Exit portal button
     private JButton closeAppButton;
@@ -90,13 +103,69 @@ public class PatientGUI extends JFrame {
         cardLayout.show(mainContainer, CARD_LOGIN);
 
         Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
-        int width = Math.min((int) (screenSize.width * 0.9), 620);
-        int height = Math.min((int) (screenSize.height * 0.9), 650);
+        int width = Math.min((int) (screenSize.width * 0.9), 660);
+        int height = Math.min((int) (screenSize.height * 0.92), 840);
         setSize(width, height);
-        setMinimumSize(new Dimension(560, 590));
+        setMinimumSize(new Dimension(580, 750));
         setLocationRelativeTo(null);
 
         SwingUtilities.invokeLater(() -> loginIdInput.requestFocusInWindow());
+    }
+
+    // --- PROGRAMMATIC VECTOR LOGO (ZERO EXTERNAL ASSETS / COPYRIGHT SAFE) ---
+
+    private static Icon createNeuroMonitorLogo(int size) {
+        return new Icon() {
+            @Override
+            public void paintIcon(Component c, Graphics g, int x, int y) {
+                Graphics2D g2 = (Graphics2D) g.create();
+                g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+                g2.setColor(new Color(255, 255, 255, 42));
+                g2.fillRoundRect(x, y, size, size, 12, 12);
+                g2.setColor(BORDER_SKY);
+                g2.setStroke(new BasicStroke(1.6f));
+                g2.drawRoundRect(x + 1, y + 1, size - 2, size - 2, 12, 12);
+
+                int midY = y + size / 2 + 2;
+                int[] px = {
+                        x + 6,
+                        x + (int) (size * 0.28),
+                        x + (int) (size * 0.38),
+                        x + (int) (size * 0.48),
+                        x + (int) (size * 0.58),
+                        x + (int) (size * 0.68),
+                        x + size - 6
+                };
+                int[] py = {
+                        midY,
+                        midY,
+                        y + (int) (size * 0.22),
+                        y + (int) (size * 0.78),
+                        y + (int) (size * 0.34),
+                        midY,
+                        midY
+                };
+                g2.setColor(Color.WHITE);
+                g2.setStroke(new BasicStroke(2.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g2.drawPolyline(px, py, px.length);
+
+                g2.setColor(new Color(253, 224, 71));
+                g2.fillOval(px[2] - 3, py[2] - 3, 6, 6);
+
+                g2.dispose();
+            }
+
+            @Override
+            public int getIconWidth() {
+                return size;
+            }
+
+            @Override
+            public int getIconHeight() {
+                return size;
+            }
+        };
     }
 
     // --- SCREEN 1: INTEGRATED LOGIN VIEW ---
@@ -106,22 +175,30 @@ public class PatientGUI extends JFrame {
         loginRoot.setBackground(BG_LIGHT);
 
         JPanel headerPanel = new JPanel(new BorderLayout());
-        headerPanel.setBackground(PRIMARY_BLUE);
+        headerPanel.setBackground(PRIMARY_TEAL);
         headerPanel.setBorder(new EmptyBorder(14, 20, 14, 20));
+
+        JLabel logoLabel = new JLabel(createNeuroMonitorLogo(42));
+        logoLabel.setBorder(new EmptyBorder(0, 0, 0, 14));
 
         JLabel titleLabel = new JLabel("NeuroMonitor  |  Patient Portal");
         titleLabel.setForeground(Color.WHITE);
         titleLabel.setFont(new Font("SansSerif", Font.BOLD, 19));
 
         JLabel subtitleLabel = new JLabel("Secure Patient Session Authentication");
-        subtitleLabel.setForeground(new Color(200, 220, 255));
+        subtitleLabel.setForeground(new Color(207, 250, 254));
         subtitleLabel.setFont(new Font("SansSerif", Font.PLAIN, 12));
 
         JPanel titleBox = new JPanel(new GridLayout(2, 1, 0, 2));
         titleBox.setOpaque(false);
         titleBox.add(titleLabel);
         titleBox.add(subtitleLabel);
-        headerPanel.add(titleBox, BorderLayout.WEST);
+
+        JPanel leftHeader = new JPanel(new BorderLayout());
+        leftHeader.setOpaque(false);
+        leftHeader.add(logoLabel, BorderLayout.WEST);
+        leftHeader.add(titleBox, BorderLayout.CENTER);
+        headerPanel.add(leftHeader, BorderLayout.WEST);
 
         loginRoot.add(headerPanel, BorderLayout.NORTH);
 
@@ -132,13 +209,13 @@ public class PatientGUI extends JFrame {
         loginCard.setLayout(new BoxLayout(loginCard, BoxLayout.Y_AXIS));
         loginCard.setBackground(CARD_WHITE);
         loginCard.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(BORDER_GRAY, 1, true),
+                new LineBorder(BORDER_SKY, 1, true),
                 new EmptyBorder(28, 32, 28, 32)
         ));
 
         JLabel cardTitle = new JLabel("Patient Authentication");
         cardTitle.setFont(new Font("SansSerif", Font.BOLD, 17));
-        cardTitle.setForeground(PRIMARY_BLUE);
+        cardTitle.setForeground(PRIMARY_TEAL);
         cardTitle.setAlignmentX(Component.LEFT_ALIGNMENT);
 
         JLabel instructionLbl = new JLabel("<html>Enter your assigned numeric Patient ID (e.g., 1 or 01)<br>"
@@ -153,6 +230,11 @@ public class PatientGUI extends JFrame {
         loginIdInput.setAlignmentX(Component.LEFT_ALIGNMENT);
         loginIdInput.addActionListener(e -> handleLoginSubmit());
 
+        loginFeedbackLabel = new JLabel(" ");
+        loginFeedbackLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
+        loginFeedbackLabel.setForeground(DANGER_RED);
+        loginFeedbackLabel.setAlignmentX(Component.LEFT_ALIGNMENT);
+
         JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.RIGHT, 10, 0));
         buttonRow.setOpaque(false);
         buttonRow.setAlignmentX(Component.LEFT_ALIGNMENT);
@@ -163,7 +245,7 @@ public class PatientGUI extends JFrame {
             System.exit(0);
         });
 
-        JButton okBtn = createStyledButton("Access Portal", ACCENT_BLUE);
+        JButton okBtn = createStyledButton("Access Portal", ACCENT_SKY);
         okBtn.addActionListener(e -> handleLoginSubmit());
 
         buttonRow.add(cancelBtn);
@@ -174,7 +256,9 @@ public class PatientGUI extends JFrame {
         loginCard.add(instructionLbl);
         loginCard.add(Box.createVerticalStrut(16));
         loginCard.add(loginIdInput);
-        loginCard.add(Box.createVerticalStrut(20));
+        loginCard.add(Box.createVerticalStrut(8));
+        loginCard.add(loginFeedbackLabel);
+        loginCard.add(Box.createVerticalStrut(14));
         loginCard.add(buttonRow);
 
         centerWrapper.add(loginCard);
@@ -186,16 +270,12 @@ public class PatientGUI extends JFrame {
     private void handleLoginSubmit() {
         String raw = loginIdInput.getText().trim();
         if (!raw.matches("\\d+")) {
-            JOptionPane.showMessageDialog(
-                    this,
-                    "Invalid Patient ID. Please enter numeric digits only (e.g., 01).",
-                    "Authentication Error",
-                    JOptionPane.WARNING_MESSAGE
-            );
+            loginFeedbackLabel.setText("Invalid ID: please enter numeric digits only (e.g., 01).");
             loginIdInput.requestFocusInWindow();
             return;
         }
 
+        loginFeedbackLabel.setText(" ");
         int num = Integer.parseInt(raw);
         assignedPatientId = String.format("PATIENT_%02d", num);
         patientTitleLabel.setText("Active Patient Profile:  " + assignedPatientId);
@@ -211,15 +291,18 @@ public class PatientGUI extends JFrame {
         rootPanel.setBackground(BG_LIGHT);
 
         JPanel headerPanel = new JPanel(new BorderLayout());
-        headerPanel.setBackground(PRIMARY_BLUE);
+        headerPanel.setBackground(PRIMARY_TEAL);
         headerPanel.setBorder(new EmptyBorder(14, 20, 14, 20));
+
+        JLabel logoLabel = new JLabel(createNeuroMonitorLogo(42));
+        logoLabel.setBorder(new EmptyBorder(0, 0, 0, 14));
 
         JLabel titleLabel = new JLabel("NeuroMonitor  |  Patient Portal");
         titleLabel.setForeground(Color.WHITE);
         titleLabel.setFont(new Font("SansSerif", Font.BOLD, 19));
 
         JLabel subtitleLabel = new JLabel("Daily Symptom Diary & Live Biosignal Transmission");
-        subtitleLabel.setForeground(new Color(200, 220, 255));
+        subtitleLabel.setForeground(new Color(207, 250, 254));
         subtitleLabel.setFont(new Font("SansSerif", Font.PLAIN, 12));
 
         JPanel titleBox = new JPanel(new GridLayout(2, 1, 0, 2));
@@ -227,28 +310,58 @@ public class PatientGUI extends JFrame {
         titleBox.add(titleLabel);
         titleBox.add(subtitleLabel);
 
-        headerPanel.add(titleBox, BorderLayout.WEST);
+        JPanel leftHeader = new JPanel(new BorderLayout());
+        leftHeader.setOpaque(false);
+        leftHeader.add(logoLabel, BorderLayout.WEST);
+        leftHeader.add(titleBox, BorderLayout.CENTER);
+
+        headerPanel.add(leftHeader, BorderLayout.WEST);
         rootPanel.add(headerPanel, BorderLayout.NORTH);
 
         JPanel contentPanel = new JPanel();
         contentPanel.setLayout(new BoxLayout(contentPanel, BoxLayout.Y_AXIS));
         contentPanel.setBackground(BG_LIGHT);
-        contentPanel.setBorder(new EmptyBorder(14, 18, 16, 18));
+        contentPanel.setBorder(new EmptyBorder(12, 18, 14, 18));
+
+        // Cohesive Sky-Blue Patient Notification Banner
+        portalNoticeBanner = new JPanel(new BorderLayout(10, 0));
+        portalNoticeBanner.setBackground(BANNER_SKY_BG);
+        portalNoticeBanner.setBorder(BorderFactory.createCompoundBorder(
+                new LineBorder(BANNER_SKY_BORDER, 1, true),
+                new EmptyBorder(8, 14, 8, 14)
+        ));
+        portalNoticeBanner.setVisible(false);
+
+        portalNoticeTextLabel = new JLabel(" ");
+        portalNoticeTextLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
+        portalNoticeTextLabel.setForeground(PRIMARY_TEAL);
+
+        JButton dismissBannerBtn = new JButton("×");
+        dismissBannerBtn.setFont(new Font("SansSerif", Font.BOLD, 15));
+        dismissBannerBtn.setForeground(PRIMARY_TEAL);
+        dismissBannerBtn.setBorderPainted(false);
+        dismissBannerBtn.setContentAreaFilled(false);
+        dismissBannerBtn.setFocusPainted(false);
+        dismissBannerBtn.setCursor(new Cursor(Cursor.HAND_CURSOR));
+        dismissBannerBtn.addActionListener(e -> portalNoticeBanner.setVisible(false));
+
+        portalNoticeBanner.add(portalNoticeTextLabel, BorderLayout.CENTER);
+        portalNoticeBanner.add(dismissBannerBtn, BorderLayout.EAST);
 
         JPanel patientBannerCard = new JPanel(new BorderLayout(10, 0));
         patientBannerCard.setBackground(CARD_WHITE);
         patientBannerCard.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(BORDER_GRAY, 1, true),
+                new LineBorder(BORDER_SKY, 1, true),
                 new EmptyBorder(10, 16, 10, 16)
         ));
 
         patientTitleLabel = new JLabel("Active Patient Profile:  " + assignedPatientId);
         patientTitleLabel.setFont(new Font("SansSerif", Font.BOLD, 15));
-        patientTitleLabel.setForeground(PRIMARY_BLUE);
+        patientTitleLabel.setForeground(PRIMARY_TEAL);
 
         JLabel sessionStatusBadge = new JLabel("● Authenticated Session");
         sessionStatusBadge.setFont(new Font("SansSerif", Font.BOLD, 12));
-        sessionStatusBadge.setForeground(SUCCESS_GREEN);
+        sessionStatusBadge.setForeground(ACCENT_SKY);
 
         patientBannerCard.add(patientTitleLabel, BorderLayout.WEST);
         patientBannerCard.add(sessionStatusBadge, BorderLayout.EAST);
@@ -258,7 +371,7 @@ public class PatientGUI extends JFrame {
         JPanel formGrid = new JPanel(new GridBagLayout());
         formGrid.setOpaque(false);
         GridBagConstraints gbc = new GridBagConstraints();
-        gbc.insets = new Insets(6, 4, 6, 8);
+        gbc.insets = new Insets(5, 4, 5, 8);
         gbc.anchor = GridBagConstraints.WEST;
         gbc.fill = GridBagConstraints.HORIZONTAL;
 
@@ -275,7 +388,7 @@ public class PatientGUI extends JFrame {
         gbc.gridx = 1; gbc.weightx = 0.65;
         sleepSpinner = new JSpinner(new SpinnerNumberModel(7.0, 0.0, 16.0, 0.5));
         sleepSpinner.setFont(new Font("SansSerif", Font.PLAIN, 13));
-        sleepSpinner.setPreferredSize(new Dimension(100, 30));
+        sleepSpinner.setPreferredSize(new Dimension(100, 28));
         formGrid.add(sleepSpinner, gbc);
 
         gbc.gridx = 0; gbc.gridy = 2; gbc.weightx = 0.35;
@@ -294,14 +407,14 @@ public class PatientGUI extends JFrame {
         gbc.gridx = 1; gbc.weightx = 0.65;
         notesField = new JTextField(18);
         notesField.setFont(new Font("SansSerif", Font.PLAIN, 13));
-        notesField.setPreferredSize(new Dimension(180, 30));
+        notesField.setPreferredSize(new Dimension(180, 28));
         formGrid.add(notesField, gbc);
 
         journalCard.add(formGrid, BorderLayout.CENTER);
 
-        JPanel sendBtnBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 4));
+        JPanel sendBtnBar = new JPanel(new FlowLayout(FlowLayout.RIGHT, 0, 2));
         sendBtnBar.setOpaque(false);
-        sendSymptomsButton = createStyledButton("Send Symptoms to Hospital", ACCENT_BLUE);
+        sendSymptomsButton = createStyledButton("Send Symptoms to Hospital", ACCENT_SKY);
         sendSymptomsButton.addActionListener(e -> onSendSymptomsClicked());
         sendBtnBar.add(sendSymptomsButton);
         journalCard.add(sendBtnBar, BorderLayout.SOUTH);
@@ -348,7 +461,7 @@ public class PatientGUI extends JFrame {
         modePanel.add(simulatedSeizureRadio);
         modePanel.add(bitalinoRadio);
 
-        JPanel controlRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 14, 8));
+        JPanel controlRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 14, 6));
         controlRow.setOpaque(false);
 
         startRecordingButton = createStyledButton("Start Recording", SUCCESS_GREEN);
@@ -362,28 +475,34 @@ public class PatientGUI extends JFrame {
         controlRow.add(stopRecordingButton);
 
         JPanel statusRow = new JPanel(new BorderLayout(10, 0));
-        statusRow.setBackground(new Color(248, 250, 252));
+        statusRow.setBackground(BG_LIGHT);
         statusRow.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(BORDER_GRAY, 1, true),
+                new LineBorder(BORDER_SKY, 1, true),
                 new EmptyBorder(7, 14, 7, 14)
         ));
 
         statusLabel = new JLabel("Status: Idle — Ready to record");
         statusLabel.setFont(new Font("SansSerif", Font.BOLD, 12));
-        statusLabel.setForeground(NEUTRAL_GRAY);
+        statusLabel.setForeground(PRIMARY_TEAL);
 
         timerLabel = new JLabel("00:00");
         timerLabel.setFont(new Font("Monospaced", Font.BOLD, 13));
-        timerLabel.setForeground(PRIMARY_BLUE);
+        timerLabel.setForeground(PRIMARY_TEAL);
 
         statusRow.add(statusLabel, BorderLayout.WEST);
         statusRow.add(timerLabel, BorderLayout.EAST);
+
+        liveChartPanel = new LiveSignalChartPanel();
+        liveChartPanel.setPreferredSize(new Dimension(520, 150));
+        liveChartPanel.setMinimumSize(new Dimension(300, 130));
 
         sessionBody.add(modePanel);
         sessionBody.add(Box.createVerticalStrut(4));
         sessionBody.add(controlRow);
         sessionBody.add(Box.createVerticalStrut(4));
         sessionBody.add(statusRow);
+        sessionBody.add(Box.createVerticalStrut(8));
+        sessionBody.add(liveChartPanel);
 
         sessionCard.add(sessionBody, BorderLayout.CENTER);
 
@@ -393,9 +512,9 @@ public class PatientGUI extends JFrame {
 
         JLabel footerHint = new JLabel("Min Session: 11s (10s Alert Window)  |  Server: " + SERVER_HOST + ":" + SERVER_PORT);
         footerHint.setFont(new Font("SansSerif", Font.ITALIC, 11));
-        footerHint.setForeground(NEUTRAL_GRAY);
+        footerHint.setForeground(PRIMARY_TEAL);
 
-        closeAppButton = createStyledButton("Exit Patient Portal", NEUTRAL_GRAY);
+        closeAppButton = createStyledButton("Exit Patient Portal", PRIMARY_TEAL);
         closeAppButton.setFont(new Font("SansSerif", Font.BOLD, 12));
         closeAppButton.setBorder(new EmptyBorder(6, 14, 6, 14));
         closeAppButton.addActionListener(e -> onCloseAppClicked());
@@ -403,12 +522,14 @@ public class PatientGUI extends JFrame {
         footerPanel.add(footerHint, BorderLayout.WEST);
         footerPanel.add(closeAppButton, BorderLayout.EAST);
 
+        contentPanel.add(portalNoticeBanner);
+        contentPanel.add(Box.createVerticalStrut(8));
         contentPanel.add(patientBannerCard);
         contentPanel.add(Box.createVerticalStrut(10));
         contentPanel.add(journalCard);
-        contentPanel.add(Box.createVerticalStrut(12));
-        contentPanel.add(sessionCard);
         contentPanel.add(Box.createVerticalStrut(10));
+        contentPanel.add(sessionCard);
+        contentPanel.add(Box.createVerticalStrut(8));
         contentPanel.add(footerPanel);
 
         rootPanel.add(contentPanel, BorderLayout.CENTER);
@@ -434,19 +555,147 @@ public class PatientGUI extends JFrame {
         return rootPanel;
     }
 
+    // --- COHESIVE SKY-BLUE PATIENT NOTIFICATION BANNER HELPER ---
+
+    private void showPatientBanner(String message, String type, boolean autoHide) {
+        if (noticeAutoHideTimer != null && noticeAutoHideTimer.isRunning()) {
+            noticeAutoHideTimer.stop();
+        }
+
+        if ("ERROR".equalsIgnoreCase(type)) {
+            portalNoticeBanner.setBackground(DANGER_BG);
+            portalNoticeBanner.setBorder(BorderFactory.createCompoundBorder(
+                    new LineBorder(DANGER_RED, 1, true),
+                    new EmptyBorder(8, 14, 8, 14)
+            ));
+            portalNoticeTextLabel.setForeground(DANGER_RED);
+        } else if ("WARN".equalsIgnoreCase(type)) {
+            portalNoticeBanner.setBackground(WARN_BG);
+            portalNoticeBanner.setBorder(BorderFactory.createCompoundBorder(
+                    new LineBorder(WARN_AMBER, 1, true),
+                    new EmptyBorder(8, 14, 8, 14)
+            ));
+            portalNoticeTextLabel.setForeground(WARN_AMBER);
+        } else {
+            portalNoticeBanner.setBackground(BANNER_SKY_BG);
+            portalNoticeBanner.setBorder(BorderFactory.createCompoundBorder(
+                    new LineBorder(BANNER_SKY_BORDER, 1, true),
+                    new EmptyBorder(8, 14, 8, 14)
+            ));
+            portalNoticeTextLabel.setForeground(PRIMARY_TEAL);
+        }
+
+        portalNoticeTextLabel.setText(message);
+        portalNoticeBanner.setVisible(true);
+        portalNoticeBanner.revalidate();
+
+        if (autoHide) {
+            noticeAutoHideTimer = new Timer(5000, e -> portalNoticeBanner.setVisible(false));
+            noticeAutoHideTimer.setRepeats(false);
+            noticeAutoHideTimer.start();
+        }
+    }
+
+    // --- LIVE ECG & ACCELEROMETER WAVEFORM PANEL ---
+
+    private static class LiveSignalChartPanel extends JPanel {
+        private final List<SignalProcessor.ProcessedSample> buffer = new ArrayList<>();
+
+        public LiveSignalChartPanel() {
+            setBackground(Color.WHITE);
+            setBorder(new LineBorder(BORDER_SKY, 1));
+        }
+
+        public synchronized void addSample(SignalProcessor.ProcessedSample sample) {
+            buffer.add(sample);
+            if (buffer.size() > 350) {
+                buffer.remove(0);
+            }
+            repaint();
+        }
+
+        public synchronized void clearData() {
+            buffer.clear();
+            repaint();
+        }
+
+        @Override
+        protected synchronized void paintComponent(Graphics g) {
+            super.paintComponent(g);
+            Graphics2D g2 = (Graphics2D) g;
+            g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
+
+            int w = getWidth();
+            int h = getHeight();
+
+            if (buffer.size() < 2) {
+                g2.setColor(PRIMARY_TEAL);
+                g2.setFont(new Font("SansSerif", Font.ITALIC, 12));
+                String placeholder = "Live ECG (mV) & Accelerometer SVM (g) will plot here during recording";
+                FontMetrics fm = g2.getFontMetrics();
+                int textX = Math.max(10, (w - fm.stringWidth(placeholder)) / 2);
+                g2.drawString(placeholder, textX, h / 2);
+                return;
+            }
+
+            int midY = h / 2;
+            g2.setColor(BANNER_SKY_BG);
+            g2.drawLine(10, midY, w - 10, midY);
+
+            g2.setFont(new Font("SansSerif", Font.BOLD, 10));
+            g2.setColor(new Color(210, 35, 45));
+            g2.drawString("ECG Signal (mV)", 12, 14);
+
+            g2.setColor(ACCENT_SKY);
+            g2.drawString("Accelerometer Magnitude SVM (g)", 12, midY + 14);
+
+            double minEcg = Double.MAX_VALUE, maxEcg = -Double.MAX_VALUE;
+            double minSvm = Double.MAX_VALUE, maxSvm = -Double.MAX_VALUE;
+            for (SignalProcessor.ProcessedSample s : buffer) {
+                if (s.ecgMv < minEcg) minEcg = s.ecgMv;
+                if (s.ecgMv > maxEcg) maxEcg = s.ecgMv;
+                if (s.svm < minSvm) minSvm = s.svm;
+                if (s.svm > maxSvm) maxSvm = s.svm;
+            }
+            if (maxEcg - minEcg < 0.01) { maxEcg += 0.5; minEcg -= 0.5; }
+            if (maxSvm - minSvm < 0.01) { maxSvm += 0.5; minSvm -= 0.5; }
+
+            int padX = 12;
+            int plotW = w - 2 * padX;
+            int topH = midY - 22;
+            int botH = (h - midY) - 22;
+
+            g2.setStroke(new BasicStroke(1.5f));
+            for (int i = 0; i < buffer.size() - 1; i++) {
+                int x1 = padX + (int) ((double) i / (buffer.size() - 1) * plotW);
+                int x2 = padX + (int) ((double) (i + 1) / (buffer.size() - 1) * plotW);
+
+                double nE1 = (buffer.get(i).ecgMv - minEcg) / (maxEcg - minEcg);
+                double nE2 = (buffer.get(i + 1).ecgMv - minEcg) / (maxEcg - minEcg);
+                g2.setColor(new Color(215, 40, 50));
+                g2.drawLine(x1, (midY - 5) - (int) (nE1 * topH), x2, (midY - 5) - (int) (nE2 * topH));
+
+                double nS1 = (buffer.get(i).svm - minSvm) / (maxSvm - minSvm);
+                double nS2 = (buffer.get(i + 1).svm - minSvm) / (maxSvm - minSvm);
+                g2.setColor(ACCENT_SKY);
+                g2.drawLine(x1, (h - 5) - (int) (nS1 * botH), x2, (h - 5) - (int) (nS2 * botH));
+            }
+        }
+    }
+
     // --- UI STYLING HELPERS ---
 
     private JPanel createSectionCard(String title) {
         JPanel card = new JPanel(new BorderLayout(8, 8));
         card.setBackground(CARD_WHITE);
         card.setBorder(BorderFactory.createCompoundBorder(
-                new LineBorder(BORDER_GRAY, 1, true),
-                new EmptyBorder(12, 16, 12, 16)
+                new LineBorder(BORDER_SKY, 1, true),
+                new EmptyBorder(10, 16, 10, 16)
         ));
 
         JLabel header = new JLabel(title);
         header.setFont(new Font("SansSerif", Font.BOLD, 14));
-        header.setForeground(PRIMARY_BLUE);
+        header.setForeground(PRIMARY_TEAL);
         card.add(header, BorderLayout.NORTH);
         return card;
     }
@@ -454,7 +703,7 @@ public class PatientGUI extends JFrame {
     private JLabel createFieldLabel(String text) {
         JLabel label = new JLabel(text);
         label.setFont(new Font("SansSerif", Font.BOLD, 13));
-        label.setForeground(new Color(45, 55, 72));
+        label.setForeground(new Color(15, 76, 92));
         return label;
     }
 
@@ -505,6 +754,12 @@ public class PatientGUI extends JFrame {
                 Toolkit.getDefaultToolkit().beep();
                 statusLabel.setText("EMERGENCY SENT! Seizure detected — Hospital & Caregiver alerted!");
                 statusLabel.setForeground(DANGER_RED);
+                showPatientBanner(
+                        String.format(Locale.US, "EMERGENCY ALERT DISPATCHED  |  HR: %.1f BPM, Movement StdDev: %.3f g — Hospital Notified!",
+                                liveReport.estimatedBpm, liveReport.stdDevSvm),
+                        "ERROR",
+                        false
+                );
             });
         }
     }
@@ -538,6 +793,7 @@ public class PatientGUI extends JFrame {
         emergencyDispatched = false;
         elapsedSeconds = 0;
         timerLabel.setText("00:00");
+        liveChartPanel.clearData();
         recordingTimer.start();
 
         setControlsEnabledDuringRecording(false);
@@ -546,6 +802,7 @@ public class PatientGUI extends JFrame {
                 : (simulatedSeizureRadio.isSelected() ? "Sim: Seizure" : "Sim: Normal");
         statusLabel.setText("Status: Recording (" + modeLabel + ")...");
         statusLabel.setForeground(simulatedSeizureRadio.isSelected() ? DANGER_RED : SUCCESS_GREEN);
+        showPatientBanner("Telemetry session " + currentSessionId + " active (" + modeLabel + ") — Streaming biosignals...", "INFO", true);
 
         final boolean isSeizureSim = simulatedSeizureRadio.isSelected();
         final boolean isBitalino = bitalinoRadio.isSelected();
@@ -571,28 +828,34 @@ public class PatientGUI extends JFrame {
 
         setControlsEnabledDuringRecording(true);
         statusLabel.setText("Status: Saved (" + currentSessionId + ")");
-        statusLabel.setForeground(NEUTRAL_GRAY);
+        statusLabel.setForeground(PRIMARY_TEAL);
+        showPatientBanner("Telemetry session " + currentSessionId + " saved safely to Hospital Server.", "INFO", true);
     }
 
     private void onCloseAppClicked() {
         if (isRecording) {
             if (elapsedSeconds < MIN_RECORDING_SECONDS) {
-                JOptionPane.showMessageDialog(
-                        this,
-                        "Please wait at least " + MIN_RECORDING_SECONDS + " seconds so the 10-second\n"
-                                + "clinical detection window can complete before exiting.",
-                        "Minimum Window Active",
-                        JOptionPane.INFORMATION_MESSAGE
+                showPatientBanner(
+                        "Please wait at least " + MIN_RECORDING_SECONDS + "s so the 10s seizure detection window can complete.",
+                        "WARN",
+                        true
                 );
                 return;
             }
+            JPanel confirmPanel = new JPanel(new BorderLayout(0, 6));
+            JLabel title = new JLabel("Active Telemetry Session (" + assignedPatientId + ")");
+            title.setFont(new Font("SansSerif", Font.BOLD, 13));
+            title.setForeground(PRIMARY_TEAL);
+            JLabel body = new JLabel("Stop recording, save session data, and exit the Patient Portal?");
+            confirmPanel.add(title, BorderLayout.NORTH);
+            confirmPanel.add(body, BorderLayout.CENTER);
+
             int confirm = JOptionPane.showConfirmDialog(
                     this,
-                    "A telemetry recording session is currently active.\n"
-                            + "Stop recording, save data, and close the portal?",
-                    "Confirm Exit",
+                    confirmPanel,
+                    "NeuroMonitor - Exit Patient Portal",
                     JOptionPane.YES_NO_OPTION,
-                    JOptionPane.WARNING_MESSAGE
+                    JOptionPane.PLAIN_MESSAGE
             );
             if (confirm != JOptionPane.YES_OPTION) {
                 return;
@@ -664,7 +927,11 @@ public class PatientGUI extends JFrame {
                 double svm = SignalProcessor.computeSvm(ax, ay, az);
                 double ecgMv = SignalProcessor.rawToEcgMv(simulatedEcg);
 
-                slidingWindow.addLast(new SignalProcessor.ProcessedSample(elapsedMs, ax, ay, az, svm, ecgMv));
+                SignalProcessor.ProcessedSample sample =
+                        new SignalProcessor.ProcessedSample(elapsedMs, ax, ay, az, svm, ecgMv);
+                slidingWindow.addLast(sample);
+                liveChartPanel.addSample(sample);
+
                 if (slidingWindow.size() > WINDOW_SIZE_SAMPLES) {
                     slidingWindow.removeFirst();
                 }
@@ -685,6 +952,7 @@ public class PatientGUI extends JFrame {
                 setControlsEnabledDuringRecording(true);
                 statusLabel.setText("Status: Connection lost during simulation");
                 statusLabel.setForeground(DANGER_RED);
+                showPatientBanner("Connection lost to Hospital Server during telemetry stream.", "ERROR", false);
             });
         }
     }
@@ -706,10 +974,11 @@ public class PatientGUI extends JFrame {
                 Vector<String> ports = bitalino.findDevices();
                 if (ports.isEmpty()) {
                     SwingUtilities.invokeLater(() -> {
-                        JOptionPane.showMessageDialog(this,
-                                "No paired BITalino device found. Switch to Simulated Mode or pair via Bluetooth.",
-                                "Device Error",
-                                JOptionPane.WARNING_MESSAGE);
+                        showPatientBanner(
+                                "No paired BITalino Bluetooth device found. Pair device or select Simulated Mode.",
+                                "WARN",
+                                false
+                        );
                         onStopRecordingClicked();
                     });
                     return;
@@ -752,7 +1021,11 @@ public class PatientGUI extends JFrame {
                             double svm = SignalProcessor.computeSvm(ax, ay, az);
                             double ecgMv = SignalProcessor.rawToEcgMv(ecgVal);
 
-                            slidingWindow.addLast(new SignalProcessor.ProcessedSample(elapsedMs, ax, ay, az, svm, ecgMv));
+                            SignalProcessor.ProcessedSample sample =
+                                    new SignalProcessor.ProcessedSample(elapsedMs, ax, ay, az, svm, ecgMv);
+                            slidingWindow.addLast(sample);
+                            liveChartPanel.addSample(sample);
+
                             if (slidingWindow.size() > windowSamples) {
                                 slidingWindow.removeFirst();
                             }
@@ -770,6 +1043,12 @@ public class PatientGUI extends JFrame {
                                             Toolkit.getDefaultToolkit().beep();
                                             statusLabel.setText("EMERGENCY SENT! Seizure detected — Hospital alerted!");
                                             statusLabel.setForeground(DANGER_RED);
+                                            showPatientBanner(
+                                                    String.format(Locale.US, "EMERGENCY ALERT DISPATCHED  |  HR: %.1f BPM, Movement StdDev: %.3f g — Hospital Notified!",
+                                                            liveReport.estimatedBpm, liveReport.stdDevSvm),
+                                                    "ERROR",
+                                                    false
+                                            );
                                         });
                                     }
                                 }
@@ -789,6 +1068,7 @@ public class PatientGUI extends JFrame {
                 statusLabel.setText("Status: Error during BITalino acquisition");
                 statusLabel.setForeground(DANGER_RED);
                 setControlsEnabledDuringRecording(true);
+                showPatientBanner("BITalino acquisition error: " + ex.getMessage(), "ERROR", false);
             });
         } finally {
             if (bitalino != null) {
@@ -810,19 +1090,21 @@ public class PatientGUI extends JFrame {
             System.out.println("[CLIENT] Server response: " + response);
 
             if (message.startsWith("SYMPTOMS")) {
-                JOptionPane.showMessageDialog(this,
-                        "Symptoms transmitted successfully!\nServer response: " + response,
-                        "Transmission Success",
-                        JOptionPane.INFORMATION_MESSAGE);
+                showPatientBanner(
+                        "Daily symptom diary transmitted to Hospital Server (" + response + ").",
+                        "INFO",
+                        true
+                );
             }
 
         } catch (Exception ex) {
             System.err.println("[CLIENT ERROR] Connection failed: " + ex.getMessage());
             if (!message.startsWith("EMERGENCY")) {
-                JOptionPane.showMessageDialog(this,
-                        "Failed to connect to Hospital Server.\nMake sure the server is running on port " + SERVER_PORT,
-                        "Connection Error",
-                        JOptionPane.ERROR_MESSAGE);
+                showPatientBanner(
+                        "Cannot reach Hospital Server (" + SERVER_HOST + ":" + SERVER_PORT + "). Ensure HospitalServer is running.",
+                        "ERROR",
+                        false
+                );
             }
         }
     }

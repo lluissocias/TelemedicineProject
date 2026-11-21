@@ -7,7 +7,7 @@ import java.sql.Statement;
 
 public class DatabaseManager {
 
-    private static final String DB_URL = "jdbc:sqlite:hospital.db";
+    private static final String DB_URL = "jdbc:sqlite:" + ConfigLoader.getDbPath();
 
     public static Connection connect() throws SQLException {
         return DriverManager.getConnection(DB_URL);
@@ -52,13 +52,22 @@ public class DatabaseManager {
                 + "acknowledged INTEGER DEFAULT 0"
                 + ");";
 
+        String createClinicalNotesTable = "CREATE TABLE IF NOT EXISTS clinical_notes ("
+                + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
+                + "patient_id TEXT NOT NULL, "
+                + "session_id TEXT NOT NULL, "
+                + "note_time TEXT NOT NULL, "
+                + "doctor_comment TEXT NOT NULL"
+                + ");";
+
         try (Connection conn = connect();
              Statement stmt = conn.createStatement()) {
             stmt.execute(createJournalsTable);
             stmt.execute(createSessionsTable);
             stmt.execute(createBiosignalsTable);
             stmt.execute(createAlertsTable);
-            System.out.println("[DB] Database initialized successfully (hospital.db).");
+            stmt.execute(createClinicalNotesTable);
+            System.out.println("[DB] Database initialized successfully (" + ConfigLoader.getDbPath() + ").");
         } catch (SQLException e) {
             System.err.println("[DB ERROR] Failed to initialize database: " + e.getMessage());
         }
