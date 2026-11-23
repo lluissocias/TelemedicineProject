@@ -1,10 +1,12 @@
 package server;
 
+import java.io.Console;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Properties;
+import java.util.Scanner;
 
 public class ConfigLoader {
 
@@ -62,11 +64,37 @@ public class ConfigLoader {
     }
 
     /**
-     * Utility entry point to generate a SHA-256 hash for a new administrator password.
+     * Utility entry point to generate a SHA-256 hash for a new administrator password
+     * without hardcoding credentials in source code (Requirement R8).
      */
     public static void main(String[] args) {
-        String plainPassword = "admin2026";
-        System.out.println("Plaintext password: " + plainPassword);
-        System.out.println("SHA-256 hash:       " + sha256(plainPassword));
+        String plainPassword;
+        Console console = System.console();
+
+        if (console != null) {
+            char[] passwordChars = console.readPassword("Enter new administrator password: ");
+            if (passwordChars == null || passwordChars.length == 0) {
+                System.err.println("Error: Password cannot be empty.");
+                return;
+            }
+            plainPassword = new String(passwordChars);
+            java.util.Arrays.fill(passwordChars, ' ');
+        } else {
+            System.out.print("Enter new administrator password: ");
+            try (Scanner scanner = new Scanner(System.in)) {
+                if (!scanner.hasNextLine()) {
+                    System.err.println("Error: No input provided.");
+                    return;
+                }
+                plainPassword = scanner.nextLine().trim();
+            }
+            if (plainPassword.isEmpty()) {
+                System.err.println("Error: Password cannot be empty.");
+                return;
+            }
+        }
+
+        System.out.println("SHA-256 hash (copy to config.properties -> admin.password.hash):");
+        System.out.println(sha256(plainPassword));
     }
 }
