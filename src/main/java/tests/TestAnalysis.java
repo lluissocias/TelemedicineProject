@@ -1,6 +1,7 @@
 package tests;
 
 import processing.SignalProcessor;
+import server.ConfigLoader;
 import server.DatabaseManager;
 
 import java.sql.Connection;
@@ -12,40 +13,67 @@ import java.util.List;
 public class TestAnalysis {
 
     public static void main(String[] args) {
-        System.out.println("[TEST] Loading biosignals from SQLite database for seizure analysis...");
+        System.out.println("[TEST] Loading recorded sessions from SQLite database (" + ConfigLoader.getDbPath() + ")...");
+        DatabaseManager.initializeDatabase();
 
-        String query = "SELECT elapsed_ms, acc_x, acc_y, acc_z, ecg_raw FROM biosignals ORDER BY id ASC";
-        List<SignalProcessor.ProcessedSample> samples = new ArrayList<>();
+        String sessionsQuery = "SELECT session_id, patient_id, start_time, end_time FROM sessions ORDER BY rowid ASC";
+        String signalsQuery = "SELECT elapsed_ms, acc_x, acc_y, acc_z, ecg_raw FROM biosignals WHERE session_id = ? ORDER BY id ASC";
 
-        try (Connection conn = DatabaseManager.connect();
-             PreparedStatement pstmt = conn.prepareStatement(query);
-             ResultSet rs = pstmt.executeQuery()) {
+        try (Connection conn = DatabaseManager.getConnection();
+             PreparedStatement sessionStmt = conn.prepareStatement(sessionsQuery);
+             ResultSet sessionRs = sessionStmt.executeQuery()) {
 
-            while (rs.next()) {
-                long elapsedMs = rs.getLong("elapsed_ms");
-                int accXRaw = rs.getInt("acc_x");
-                int accYRaw = rs.getInt("acc_y");
-                int accZRaw = rs.getInt("acc_z");
-                int ecgRaw = rs.getInt("ecg_raw");
+            int sessionCount = 0;
 
-                // Convert to physical units
-                double ax = SignalProcessor.rawToAccG(accXRaw);
-                double ay = SignalProcessor.rawToAccG(accYRaw);
-                double az = SignalProcessor.rawToAccG(accZRaw);
-                double svm = SignalProcessor.computeSvm(ax, ay, az);
-                double ecgMv = SignalProcessor.rawToEcgMv(ecgRaw);
+            while (sessionRs.next()) {
+                sessionCount++;
+                String sessionId = sessionRs.getString("session_id");
+                String patientId = sessionRs.getString("patient_id");
+                String startTime = sessionRs.getString("start_time");
+                String endTime = sessionRs.getString("end_time");
 
-                samples.add(new SignalProcessor.ProcessedSample(elapsedMs, ax, ay, az, svm, ecgMv));
+                List<SignalProcessor.ProcessedSample> samples = new ArrayList<>();
+
+                try (PreparedStatement sigStmt = conn.prepareStatement(signalsQuery)) {
+                    sigStmt.setString(1, sessionId);
+                    try (ResultSet sigRs = sigStmt.executeQuery()) {
+                        while (sigRs.next()) {
+                            long elapsedMs = sigRs.getLong("elapsed_ms");
+                            int accX = sigRs.getInt("acc_x");
+                            int accY = sigRs.getInt("acc_y");
+                            int accZ = sigRs.getInt("acc_z");
+                            int ecgRaw = sigRs.getInt("ecg_raw");
+
+                            double ax = SignalProcessor.rawToAccG(accX);
+                            double ay = SignalProcessor.rawToAccG(accY);
+                            double az = SignalProcessor.rawToAccG(accZ);
+                            double svm = SignalProcessor.computeSvm(ax, ay, az);
+                            double ecgMv = SignalProcessor.rawToEcgMv(ecgRaw);
+
+                            samples.add(new SignalProcessor.ProcessedSample(elapsedMs, ax, ay, az, svm, ecgMv));
+                        }
+                    }
+                }
+
+                System.out.println("\n==========================================");
+                System.out.println("Patient: " + patientId + " | Session: " + sessionId);
+                System.out.println("Period:  " + startTime + " -> " + (endTime != null ? endTime : "ACTIVE"));
+
+                if (samples.isEmpty()) {
+                    System.out.println("No biosignal samples recorded for this session.");
+                } else {
+                    SignalProcessor.SeizureReport report = SignalProcessor.analyzeSession(samples);
+                    System.out.println(report);
+                }
             }
 
-            System.out.println("[TEST] Loaded " + samples.size() + " samples. Running detection engine...\n");
-
-            // Execute seizure detection engine
-            SignalProcessor.SeizureReport report = SignalProcessor.analyzeSession(samples);
-            System.out.println(report);
+            if (sessionCount == 0) {
+                System.out.println("[TEST] No sessions found in database.");
+            }
 
         } catch (Exception e) {
             System.err.println("[TEST ERROR] " + e.getMessage());
+            e.printStackTrace();
         }
     }
 }

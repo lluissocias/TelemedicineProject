@@ -10,42 +10,48 @@ public class TestDatabase {
 
     public static void main(String[] args) {
         System.out.println("--- CHECKING SQLITE DATABASE CONTENTS ---");
+        DatabaseManager.initializeDatabase();
 
-        try (Connection conn = DatabaseManager.connect();
+        try (Connection conn = DatabaseManager.getConnection();
              Statement stmt = conn.createStatement()) {
 
-            // 1. Check journals table
             System.out.println("\n[TABLE: journals]");
-            ResultSet rsJournals = stmt.executeQuery("SELECT * FROM journals");
-            while (rsJournals.next()) {
-                System.out.println("ID: " + rsJournals.getInt("id")
-                        + " | Patient: " + rsJournals.getString("patient_id")
-                        + " | Date: " + rsJournals.getString("entry_date")
-                        + " | Aura: " + rsJournals.getInt("aura")
-                        + " | Sleep: " + rsJournals.getDouble("sleep_hours")
-                        + " | Stress: " + rsJournals.getInt("stress_level")
-                        + " | Notes: " + rsJournals.getString("notes"));
+            try (ResultSet rs = stmt.executeQuery("SELECT * FROM journals ORDER BY id ASC")) {
+                while (rs.next()) {
+                    String jCode = rs.getString("journal_code");
+                    if (jCode == null || jCode.isEmpty()) {
+                        jCode = "JRN_" + rs.getString("patient_id") + "_" + String.format("%03d", rs.getInt("id"));
+                    }
+                    System.out.println("Journal: " + jCode
+                            + " | Patient: " + rs.getString("patient_id")
+                            + " | Date: " + rs.getString("entry_date")
+                            + " | Aura: " + rs.getInt("aura")
+                            + " | Sleep: " + rs.getDouble("sleep_hours")
+                            + " | Stress: " + rs.getInt("stress_level")
+                            + " | Notes: " + rs.getString("notes"));
+                }
             }
 
-            // 2. Check sessions table
             System.out.println("\n[TABLE: sessions]");
-            ResultSet rsSessions = stmt.executeQuery("SELECT * FROM sessions");
-            while (rsSessions.next()) {
-                System.out.println("Session ID: " + rsSessions.getString("session_id")
-                        + " | Patient: " + rsSessions.getString("patient_id")
-                        + " | Start: " + rsSessions.getString("start_time")
-                        + " | End: " + rsSessions.getString("end_time"));
+            try (ResultSet rs = stmt.executeQuery("SELECT * FROM sessions ORDER BY rowid ASC")) {
+                while (rs.next()) {
+                    System.out.println("Session ID: " + rs.getString("session_id")
+                            + " | Patient: " + rs.getString("patient_id")
+                            + " | Start: " + rs.getString("start_time")
+                            + " | End: " + rs.getString("end_time"));
+                }
             }
 
-            // 3. Check biosignals count
             System.out.println("\n[TABLE: biosignals summary]");
-            ResultSet rsCount = stmt.executeQuery("SELECT COUNT(*) AS total_samples FROM biosignals");
-            if (rsCount.next()) {
-                System.out.println("Total biosignal samples saved: " + rsCount.getInt("total_samples"));
+            try (ResultSet rs = stmt.executeQuery("SELECT COUNT(*) AS total FROM biosignals")) {
+                if (rs.next()) {
+                    System.out.println("Total biosignal samples saved: " + rs.getInt("total"));
+                }
             }
 
         } catch (Exception e) {
-            System.err.println("Error reading database: " + e.getMessage());
+            System.err.println("[TEST DATABASE ERROR] " + e.getMessage());
+            e.printStackTrace();
         }
     }
 }

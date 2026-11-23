@@ -9,427 +9,418 @@ import java.net.SocketException;
 import java.sql.Connection;
 import java.sql.PreparedStatement;
 import java.sql.ResultSet;
+import java.sql.SQLException;
 import java.util.Scanner;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
 public class HospitalServer {
 
     private static final int PORT = ConfigLoader.getServerPort();
     private static final AtomicInteger activeClients = new AtomicInteger(0);
-    private static volatile boolean running = true;
+    private static final AtomicBoolean running = new AtomicBoolean(true);
     private static ServerSocket serverSocket;
 
     public static void main(String[] args) {
-        DatabaseManager.initializeDatabase();
-        System.out.println("[HOSPITAL SERVER] Starting NeuroMonitor Server on port " + PORT + "...");
+        System.out.println("====================================================");
+        System.out.println("   NEUROMONITOR - HOSPITAL TELEMEDICINE SERVER");
+        System.out.println("====================================================");
 
-        // Start Administrator Console Thread (Requirement R8)
-        Thread adminConsoleThread = new Thread(HospitalServer::runAdminConsole, "AdminConsoleThread");
-        adminConsoleThread.setDaemon(true);
-        adminConsoleThread.start();
+        DatabaseManager.initializeDatabase();
 
         try {
             serverSocket = new ServerSocket(PORT);
-            System.out.println("[HOSPITAL SERVER] Listening for incoming client connections...");
-            System.out.println("[ADMIN CONSOLE] Type 'status' to check active clients or 'shutdown' for controlled termination.");
+            System.out.println("[SERVER] Listening for TCP connections on port " + PORT + "...");
+            System.out.println("[ADMIN CONSOLE] Available commands: 'status' | 'shutdown'");
 
-            while (running) {
+            // Start interactive administrator console thread (Requirement R8)
+            Thread adminThread = new Thread(HospitalServer::runAdminConsole, "AdminConsoleThread");
+            adminThread.setDaemon(true);
+            adminThread.start();
+
+            while (running.get()) {
                 try {
                     Socket clientSocket = serverSocket.accept();
-                    activeClients.incrementAndGet();
-                    new Thread(new ClientHandler(clientSocket)).start();
+                    new Thread(() -> handleClient(clientSocket)).start();
                 } catch (SocketException se) {
-                    if (!running) {
-                        System.out.println("[HOSPITAL SERVER] Server socket closed cleanly.");
-                    } else {
-                        throw se;
+                    if (!running.get()) {
+                        break; // Normal exit during controlled shutdown
                     }
+                    System.err.println("[SERVER SOCKET ERROR] " + se.getMessage());
                 }
             }
         } catch (Exception e) {
-            if (running) {
-                System.err.println("[HOSPITAL SERVER ERROR] " + e.getMessage());
-                e.printStackTrace();
-            }
+            System.err.println("[SERVER FATAL ERROR] " + e.getMessage());
+            e.printStackTrace();
         }
-        System.out.println("[HOSPITAL SERVER] Server terminated safely.");
-        System.exit(0);
     }
 
-    /**
-     * Interactive Administrator Console supporting status inspection and
-     * password-protected controlled shutdown (Requirement R8).
-     */
+    // --- ADMINISTRATOR CONSOLE & PASSWORD-PROTECTED SHUTDOWN (REQUIREMENT R8) ---
+
     private static void runAdminConsole() {
         Scanner scanner = new Scanner(System.in);
-        while (running) {
+        String expectedHash = ConfigLoader.getAdminPasswordHash();
+
+        while (running.get()) {
             if (!scanner.hasNextLine()) {
                 break;
             }
-            String command = scanner.nextLine().trim().toLowerCase();
+            String cmd = scanner.nextLine().trim();
 
-            if ("status".equals(command)) {
+            if ("status".equalsIgnoreCase(cmd)) {
                 System.out.println("[ADMIN STATUS] Server running on port " + PORT
                         + " | Active client connections: " + activeClients.get());
-
-            } else if ("shutdown".equals(command)) {
-                String expectedHash = ConfigLoader.getAdminPasswordHash().trim();
-                if (expectedHash.isEmpty()) {
-                    System.out.println("[ADMIN AUTH ERROR] 'admin.password.hash' is empty in config.properties.");
-                    continue;
-                }
-
+            } else if ("shutdown".equalsIgnoreCase(cmd)) {
+                System.out.println("[ADMIN SHUTDOWN] Controlled shutdown initiated.");
                 boolean authenticated = false;
-                int attempt = 1;
-                while (attempt <= 3) {
-                    System.out.println("[ADMIN AUTH] Enter administrator password (attempt " + attempt + "/3):");
-                    if (!scanner.hasNextLine()) {
-                        return;
-                    }
-                    String enteredPassword = scanner.nextLine().trim();
-                    if (enteredPassword.isEmpty()) {
-                        continue;
-                    }
-                    String enteredHash = ConfigLoader.sha256(enteredPassword);
 
-                    if (expectedHash.equalsIgnoreCase(enteredHash)) {
+                for (int attempt = 1; attempt <= 3; attempt++) {
+                    System.out.print("Enter administrator password (attempt " + attempt + "/3): ");
+                    if (!scanner.hasNextLine()) {
+                        break;
+                    }
+                    String passwordInput = scanner.nextLine().trim();
+                    String inputHash = ConfigLoader.sha256(passwordInput);
+
+                    if (expectedHash.equalsIgnoreCase(inputHash)) {
                         authenticated = true;
                         break;
                     } else {
-                        System.out.println("[ADMIN AUTH] Invalid password.");
-                        attempt++;
+                        System.out.println("[ADMIN SECURITY] Incorrect password.");
                     }
                 }
 
                 if (!authenticated) {
-                    System.out.println("[ADMIN AUTH] Maximum attempts reached. Shutdown aborted (type 'shutdown' to retry).");
+                    System.out.println("[ADMIN SECURITY] Maximum attempts (3) exceeded. Shutdown aborted.");
                     continue;
                 }
 
-                int currentClients = activeClients.get();
-                System.out.println("[ADMIN SHUTDOWN] Authentication successful.");
-                System.out.println("[ADMIN SHUTDOWN] Currently connected clients: " + currentClients);
+                int connected = activeClients.get();
+                System.out.println("[ADMIN SHUTDOWN] Authentication successful. Active client connections: " + connected);
 
-                if (currentClients > 0) {
-                    System.out.println("[ADMIN SHUTDOWN] Active connections remain. Proceed with shutdown? (yes/no):");
+                if (connected > 0) {
+                    System.out.print("Warning: " + connected + " client(s) currently connected. Confirm shutdown? (yes/no): ");
                     if (!scanner.hasNextLine()) {
-                        break;
+                        continue;
                     }
-                    String confirm = scanner.nextLine().trim().toLowerCase();
-                    if (!"yes".equals(confirm) && !"y".equals(confirm)) {
+                    String confirm = scanner.nextLine().trim();
+                    if (!"yes".equalsIgnoreCase(confirm) && !"y".equalsIgnoreCase(confirm)) {
                         System.out.println("[ADMIN SHUTDOWN] Shutdown cancelled by administrator.");
                         continue;
                     }
                 }
 
-                System.out.println("[ADMIN SHUTDOWN] Initiating controlled server shutdown...");
-                running = false;
+                System.out.println("[SERVER] Shutting down HospitalServer cleanly...");
+                running.set(false);
                 try {
                     if (serverSocket != null && !serverSocket.isClosed()) {
                         serverSocket.close();
                     }
-                } catch (Exception e) {
-                    System.out.println("[ADMIN SHUTDOWN ERROR] " + e.getMessage());
-                }
-                break;
-
-            } else if (!command.isEmpty()) {
-                System.out.println("[ADMIN CONSOLE] Unknown command. Available commands: 'status', 'shutdown'.");
+                } catch (Exception ignored) {}
+                System.exit(0);
+            } else if (!cmd.isEmpty()) {
+                System.out.println("[ADMIN CONSOLE] Unknown command. Use 'status' or 'shutdown'.");
             }
         }
     }
 
-    private static class ClientHandler implements Runnable {
-        private final Socket socket;
+    // --- MULTI-THREADED CLIENT PROTOCOL HANDLER ---
 
-        public ClientHandler(Socket socket) {
-            this.socket = socket;
-        }
+    private static void handleClient(Socket socket) {
+        activeClients.incrementAndGet();
+        try (BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
+             PrintWriter out = new PrintWriter(socket.getOutputStream(), true)) {
 
-        @Override
-        public void run() {
-            try (BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-                 PrintWriter out = new PrintWriter(socket.getOutputStream(), true)) {
-
-                String message;
-                while ((message = in.readLine()) != null) {
-                    handleProtocolMessage(message, out);
+            String line;
+            while ((line = in.readLine()) != null) {
+                if (line.trim().isEmpty()) {
+                    continue;
                 }
-            } catch (Exception e) {
-                if (running) {
-                    System.err.println("[CLIENT HANDLER] Client disconnected: " + e.getMessage());
-                }
-            } finally {
-                activeClients.decrementAndGet();
-                try {
-                    socket.close();
-                } catch (Exception ignored) {}
+                processMessage(line.trim(), out);
             }
-        }
-
-        private void handleProtocolMessage(String message, PrintWriter out) {
+        } catch (Exception e) {
+            System.err.println("[SERVER CLIENT ERROR] " + e.getMessage());
+        } finally {
+            activeClients.decrementAndGet();
             try {
-                if (message.startsWith("SYMPTOMS;")) {
-                    String[] parts = message.split(";", 7);
-                    if (parts.length >= 7) {
-                        String patientId = parts[1];
-                        String entryDate = parts[2];
-                        int aura = Boolean.parseBoolean(parts[3]) ? 1 : 0;
-                        double sleepHours = Double.parseDouble(parts[4].replace(",", "."));
-                        int stressLevel = Integer.parseInt(parts[5]);
-                        String notes = parts[6];
+                socket.close();
+            } catch (Exception ignored) {}
+        }
+    }
 
-                        String sql = "INSERT INTO journals (patient_id, entry_date, aura, sleep_hours, stress_level, notes) "
-                                + "VALUES (?, ?, ?, ?, ?, ?)";
-                        try (Connection conn = DatabaseManager.connect();
-                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-                            pstmt.setString(1, patientId);
-                            pstmt.setString(2, entryDate);
-                            pstmt.setInt(3, aura);
-                            pstmt.setDouble(4, sleepHours);
-                            pstmt.setInt(5, stressLevel);
-                            pstmt.setString(6, notes);
-                            pstmt.executeUpdate();
-                        }
-                        System.out.println("[SERVER] Saved daily symptom journal for " + patientId);
-                        out.println("ACK_SYMPTOMS");
-                    } else {
-                        out.println("ERR_MALFORMED_SYMPTOMS");
-                    }
+    private static void processMessage(String message, PrintWriter out) {
+        try (Connection conn = DatabaseManager.getConnection()) {
 
-                } else if (message.startsWith("START_SESSION;")) {
-                    String[] parts = message.split(";");
-                    if (parts.length >= 4) {
-                        String patientId = parts[1];
-                        String sessionId = parts[2];
-                        String startTime = parts[3];
+            if (message.startsWith("SYMPTOMS;")) {
+                // Format: SYMPTOMS;patientId;entryDate;aura;sleepHours;stressLevel;notes
+                String[] parts = message.split(";", 7);
+                if (parts.length >= 7) {
+                    String patientId = parts[1];
+                    String entryDate = parts[2];
+                    boolean aura = Boolean.parseBoolean(parts[3]);
+                    double sleepHours = Double.parseDouble(parts[4].replace(",", "."));
+                    int stressLevel = Integer.parseInt(parts[5]);
+                    String notes = parts[6];
 
-                        String sql = "INSERT INTO sessions (session_id, patient_id, start_time) VALUES (?, ?, ?)";
-                        try (Connection conn = DatabaseManager.connect();
-                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-                            pstmt.setString(1, sessionId);
-                            pstmt.setString(2, patientId);
-                            pstmt.setString(3, startTime);
-                            pstmt.executeUpdate();
-                        }
-                        System.out.println("[SERVER] Started telemetry session " + sessionId + " for " + patientId);
-                        out.println("ACK_START_SESSION");
-                    } else {
-                        out.println("ERR_MALFORMED_START_SESSION");
-                    }
-
-                } else if (message.startsWith("DATA;")) {
-                    String[] parts = message.split(";");
-                    if (parts.length >= 9) {
-                        String sessionId = parts[2];
-                        long elapsedMs = Long.parseLong(parts[3]);
-                        int seq = Integer.parseInt(parts[4]);
-                        int accX = Integer.parseInt(parts[5]);
-                        int accY = Integer.parseInt(parts[6]);
-                        int accZ = Integer.parseInt(parts[7]);
-                        int ecgRaw = Integer.parseInt(parts[8]);
-
-                        String sql = "INSERT INTO biosignals (session_id, elapsed_ms, seq, acc_x, acc_y, acc_z, ecg_raw) "
-                                + "VALUES (?, ?, ?, ?, ?, ?, ?)";
-                        try (Connection conn = DatabaseManager.connect();
-                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-                            pstmt.setString(1, sessionId);
-                            pstmt.setLong(2, elapsedMs);
-                            pstmt.setInt(3, seq);
-                            pstmt.setInt(4, accX);
-                            pstmt.setInt(5, accY);
-                            pstmt.setInt(6, accZ);
-                            pstmt.setInt(7, ecgRaw);
-                            pstmt.executeUpdate();
-                        }
-                        out.println("ACK_DATA");
-                    } else {
-                        out.println("ERR_MALFORMED_DATA");
-                    }
-
-                } else if (message.startsWith("END_SESSION;")) {
-                    String[] parts = message.split(";");
-                    if (parts.length >= 4) {
-                        String sessionId = parts[2];
-                        String endTime = parts[3];
-
-                        String sql = "UPDATE sessions SET end_time = ? WHERE session_id = ?";
-                        try (Connection conn = DatabaseManager.connect();
-                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-                            pstmt.setString(1, endTime);
-                            pstmt.setString(2, sessionId);
-                            pstmt.executeUpdate();
-                        }
-                        System.out.println("[SERVER] Ended telemetry session " + sessionId);
-                        out.println("ACK_END_SESSION");
-                    } else {
-                        out.println("ERR_MALFORMED_END_SESSION");
-                    }
-
-                } else if (message.startsWith("EMERGENCY;")) {
-                    String[] parts = message.split(";");
-                    if (parts.length >= 6) {
-                        String patientId = parts[1];
-                        String sessionId = parts[2];
-                        String alertTime = parts[3];
-                        double bpm = Double.parseDouble(parts[4].replace(",", "."));
-                        double stdDevSvm = Double.parseDouble(parts[5].replace(",", "."));
-
-                        String sql = "INSERT INTO alerts (patient_id, session_id, alert_time, bpm, std_dev_svm, acknowledged) "
-                                + "VALUES (?, ?, ?, ?, ?, 0)";
-                        try (Connection conn = DatabaseManager.connect();
-                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-                            pstmt.setString(1, patientId);
-                            pstmt.setString(2, sessionId);
-                            pstmt.setString(3, alertTime);
-                            pstmt.setDouble(4, bpm);
-                            pstmt.setDouble(5, stdDevSvm);
-                            pstmt.executeUpdate();
-                        }
-                        System.err.println("[EMERGENCY ALERT] Automatic seizure dispatch triggered for "
-                                + patientId + " (Session: " + sessionId + ", HR: " + bpm + " BPM)");
-                        out.println("ACK_EMERGENCY");
-                    } else {
-                        out.println("ERR_MALFORMED_EMERGENCY");
-                    }
-
-                } else if (message.startsWith("GET_JOURNALS;")) {
-                    String[] parts = message.split(";");
-                    if (parts.length >= 2) {
-                        String patientId = parts[1];
-                        String sql = "SELECT entry_date, aura, sleep_hours, stress_level, notes "
-                                + "FROM journals WHERE patient_id = ? ORDER BY id DESC";
-                        try (Connection conn = DatabaseManager.connect();
-                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-                            pstmt.setString(1, patientId);
-                            try (ResultSet rs = pstmt.executeQuery()) {
-                                while (rs.next()) {
-                                    String safeNotes = rs.getString("notes").replace(";", ",");
-                                    out.println("JOURNAL_ROW;" + rs.getString("entry_date") + ";"
-                                            + rs.getInt("aura") + ";" + rs.getDouble("sleep_hours") + ";"
-                                            + rs.getInt("stress_level") + ";" + safeNotes);
-                                }
+                    int nextJournalNum = 1;
+                    try (PreparedStatement countStmt = conn.prepareStatement(
+                            "SELECT COUNT(*) FROM journals WHERE patient_id = ?")) {
+                        countStmt.setString(1, patientId);
+                        try (ResultSet rs = countStmt.executeQuery()) {
+                            if (rs.next()) {
+                                nextJournalNum = rs.getInt(1) + 1;
                             }
                         }
-                        out.println("END_JOURNALS");
+                    }
+                    String journalCode = String.format("JRN_%s_%03d", patientId, nextJournalNum);
+
+                    try (PreparedStatement pstmt = conn.prepareStatement(
+                            "INSERT INTO journals (journal_code, patient_id, entry_date, aura, sleep_hours, stress_level, notes) VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                        pstmt.setString(1, journalCode);
+                        pstmt.setString(2, patientId);
+                        pstmt.setString(3, entryDate);
+                        pstmt.setInt(4, aura ? 1 : 0);
+                        pstmt.setDouble(5, sleepHours);
+                        pstmt.setInt(6, stressLevel);
+                        pstmt.setString(7, notes);
+                        pstmt.executeUpdate();
                     }
 
-                } else if (message.startsWith("GET_SESSIONS;")) {
-                    String[] parts = message.split(";");
-                    if (parts.length >= 2) {
-                        String patientId = parts[1];
-                        String sql = "SELECT session_id, start_time, end_time "
-                                + "FROM sessions WHERE patient_id = ? ORDER BY start_time DESC";
-                        try (Connection conn = DatabaseManager.connect();
-                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-                            pstmt.setString(1, patientId);
-                            try (ResultSet rs = pstmt.executeQuery()) {
-                                while (rs.next()) {
-                                    String end = rs.getString("end_time");
-                                    if (end == null || end.isEmpty()) {
-                                        end = "In Progress / Interrupted";
-                                    }
-                                    out.println("SESSION_ROW;" + rs.getString("session_id") + ";"
-                                            + rs.getString("start_time") + ";" + end);
-                                }
-                            }
-                        }
-                        out.println("END_SESSIONS");
-                    }
-
-                } else if (message.startsWith("GET_SIGNALS;")) {
-                    String[] parts = message.split(";");
-                    if (parts.length >= 2) {
-                        String sessionId = parts[1];
-                        String sql = "SELECT elapsed_ms, acc_x, acc_y, acc_z, ecg_raw "
-                                + "FROM biosignals WHERE session_id = ? ORDER BY id ASC";
-                        try (Connection conn = DatabaseManager.connect();
-                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-                            pstmt.setString(1, sessionId);
-                            try (ResultSet rs = pstmt.executeQuery()) {
-                                while (rs.next()) {
-                                    out.println("SIGNAL_ROW;" + rs.getLong("elapsed_ms") + ";"
-                                            + rs.getInt("acc_x") + ";" + rs.getInt("acc_y") + ";"
-                                            + rs.getInt("acc_z") + ";" + rs.getInt("ecg_raw"));
-                                }
-                            }
-                        }
-                        out.println("END_SIGNALS");
-                    }
-
-                } else if (message.startsWith("POLL_ALERT")) {
-                    String selectSql = "SELECT id, patient_id, session_id, alert_time, bpm, std_dev_svm "
-                            + "FROM alerts WHERE acknowledged = 0 ORDER BY id ASC LIMIT 1";
-                    try (Connection conn = DatabaseManager.connect();
-                         PreparedStatement pstmt = conn.prepareStatement(selectSql);
-                         ResultSet rs = pstmt.executeQuery()) {
-                        if (rs.next()) {
-                            int alertId = rs.getInt("id");
-                            String alertLine = "ALERT_FOUND;" + rs.getString("patient_id") + ";"
-                                    + rs.getString("session_id") + ";" + rs.getString("alert_time") + ";"
-                                    + rs.getDouble("bpm") + ";" + rs.getDouble("std_dev_svm");
-                            try (PreparedStatement upd = conn.prepareStatement(
-                                    "UPDATE alerts SET acknowledged = 1 WHERE id = ?")) {
-                                upd.setInt(1, alertId);
-                                upd.executeUpdate();
-                            }
-                            out.println(alertLine);
-                        } else {
-                            out.println("NO_ALERT");
-                        }
-                    }
-
-                } else if (message.startsWith("ADD_CLINICAL_NOTE;")) {
-                    String[] parts = message.split(";", 5);
-                    if (parts.length >= 5) {
-                        String sql = "INSERT INTO clinical_notes (patient_id, session_id, note_time, doctor_comment) "
-                                + "VALUES (?, ?, ?, ?)";
-                        try (Connection conn = DatabaseManager.connect();
-                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-                            pstmt.setString(1, parts[1]);
-                            pstmt.setString(2, parts[2]);
-                            pstmt.setString(3, parts[3]);
-                            pstmt.setString(4, parts[4]);
-                            pstmt.executeUpdate();
-                        }
-                        System.out.println("[SERVER] Added clinical annotation for " + parts[1] + " / " + parts[2]);
-                        out.println("ACK_CLINICAL_NOTE");
-                    } else {
-                        out.println("ERR_MALFORMED_CLINICAL_NOTE");
-                    }
-
-                } else if (message.startsWith("GET_CLINICAL_NOTES;")) {
-                    String[] parts = message.split(";");
-                    if (parts.length >= 2) {
-                        String sql = "SELECT note_time, doctor_comment FROM clinical_notes "
-                                + "WHERE session_id = ? ORDER BY id ASC";
-                        try (Connection conn = DatabaseManager.connect();
-                             PreparedStatement pstmt = conn.prepareStatement(sql)) {
-                            pstmt.setString(1, parts[1]);
-                            try (ResultSet rs = pstmt.executeQuery()) {
-                                while (rs.next()) {
-                                    out.println("NOTE_ROW;" + rs.getString("note_time") + ";"
-                                            + rs.getString("doctor_comment").replace(";", ","));
-                                }
-                            }
-                        }
-                        out.println("END_CLINICAL_NOTES");
-                    }
-
-                } else if (message.startsWith("LOGOUT;")) {
-                    String[] parts = message.split(";");
-                    String patientId = (parts.length >= 2) ? parts[1] : "UNKNOWN";
-                    System.out.println("[SERVER] Patient client logged out: " + patientId);
-                    out.println("ACK_LOGOUT");
-
+                    System.out.println("[SERVER] Saved daily symptom journal " + journalCode + " for " + patientId);
+                    out.println("ACK_SYMPTOMS;" + journalCode);
                 } else {
-                    System.out.println("[SERVER] Unknown command received: " + message);
-                    out.println("ERR_UNKNOWN_COMMAND");
+                    out.println("ERR_INVALID_SYMPTOMS_FORMAT");
                 }
-            } catch (Exception e) {
-                System.err.println("[SERVER PROTOCOL ERROR] Failed to process message '" + message + "': " + e.getMessage());
-                out.println("ERR_SERVER_EXCEPTION");
+
+            } else if (message.startsWith("START_SESSION;")) {
+                // Format: START_SESSION;patientId;sessionId;startTime
+                String[] parts = message.split(";", 4);
+                if (parts.length >= 4) {
+                    String patientId = parts[1];
+                    String sessionId = parts[2];
+                    String startTime = parts[3];
+
+                    try (PreparedStatement pstmt = conn.prepareStatement(
+                            "INSERT INTO sessions (session_id, patient_id, start_time, end_time) VALUES (?, ?, ?, NULL)")) {
+                        pstmt.setString(1, sessionId);
+                        pstmt.setString(2, patientId);
+                        pstmt.setString(3, startTime);
+                        pstmt.executeUpdate();
+                    }
+
+                    System.out.println("[SERVER] Started telemetry session " + sessionId + " for " + patientId);
+                    out.println("ACK_START_SESSION");
+                } else {
+                    out.println("ERR_INVALID_START_SESSION");
+                }
+
+            } else if (message.startsWith("DATA;")) {
+                // Format: DATA;patientId;sessionId;elapsedMs;seq;accX;accY;accZ;ecgRaw
+                String[] parts = message.split(";");
+                if (parts.length >= 9) {
+                    String sessionId = parts[2];
+                    long elapsedMs = Long.parseLong(parts[3]);
+                    int seq = Integer.parseInt(parts[4]);
+                    int accX = Integer.parseInt(parts[5]);
+                    int accY = Integer.parseInt(parts[6]);
+                    int accZ = Integer.parseInt(parts[7]);
+                    int ecgRaw = Integer.parseInt(parts[8]);
+
+                    try (PreparedStatement pstmt = conn.prepareStatement(
+                            "INSERT INTO biosignals (session_id, elapsed_ms, seq, acc_x, acc_y, acc_z, ecg_raw) VALUES (?, ?, ?, ?, ?, ?, ?)")) {
+                        pstmt.setString(1, sessionId);
+                        pstmt.setLong(2, elapsedMs);
+                        pstmt.setInt(3, seq);
+                        pstmt.setInt(4, accX);
+                        pstmt.setInt(5, accY);
+                        pstmt.setInt(6, accZ);
+                        pstmt.setInt(7, ecgRaw);
+                        pstmt.executeUpdate();
+                    }
+                    out.println("ACK_DATA");
+                } else {
+                    out.println("ERR_INVALID_DATA");
+                }
+
+            } else if (message.startsWith("END_SESSION;")) {
+                // Format: END_SESSION;patientId;sessionId;endTime
+                String[] parts = message.split(";", 4);
+                if (parts.length >= 4) {
+                    String sessionId = parts[2];
+                    String endTime = parts[3];
+
+                    try (PreparedStatement pstmt = conn.prepareStatement(
+                            "UPDATE sessions SET end_time = ? WHERE session_id = ?")) {
+                        pstmt.setString(1, endTime);
+                        pstmt.setString(2, sessionId);
+                        pstmt.executeUpdate();
+                    }
+
+                    System.out.println("[SERVER] Ended telemetry session " + sessionId);
+                    out.println("ACK_END_SESSION");
+                } else {
+                    out.println("ERR_INVALID_END_SESSION");
+                }
+
+            } else if (message.startsWith("EMERGENCY;")) {
+                // Format: EMERGENCY;patientId;sessionId;alertTime;bpm;stdDevSvm
+                String[] parts = message.split(";", 6);
+                if (parts.length >= 6) {
+                    String patientId = parts[1];
+                    String sessionId = parts[2];
+                    String alertTime = parts[3];
+                    double bpm = Double.parseDouble(parts[4].replace(",", "."));
+                    double stdSvm = Double.parseDouble(parts[5].replace(",", "."));
+
+                    try (PreparedStatement pstmt = conn.prepareStatement(
+                            "INSERT INTO alerts (patient_id, session_id, alert_time, bpm, std_dev_svm, acknowledged) VALUES (?, ?, ?, ?, ?, 0)")) {
+                        pstmt.setString(1, patientId);
+                        pstmt.setString(2, sessionId);
+                        pstmt.setString(3, alertTime);
+                        pstmt.setDouble(4, bpm);
+                        pstmt.setDouble(5, stdSvm);
+                        pstmt.executeUpdate();
+                    }
+
+                    System.err.printf("[EMERGENCY ALERT] Automatic seizure dispatch triggered for %s (Session: %s, HR: %.1f BPM)%n",
+                            patientId, sessionId, bpm);
+                    out.println("ACK_EMERGENCY");
+                } else {
+                    out.println("ERR_INVALID_EMERGENCY");
+                }
+
+            } else if ("POLL_ALERT".equals(message)) {
+                try (PreparedStatement selectStmt = conn.prepareStatement(
+                        "SELECT id, patient_id, session_id, alert_time, bpm, std_dev_svm FROM alerts WHERE acknowledged = 0 ORDER BY id ASC LIMIT 1");
+                     ResultSet rs = selectStmt.executeQuery()) {
+
+                    if (rs.next()) {
+                        int alertId = rs.getInt("id");
+                        String patientId = rs.getString("patient_id");
+                        String sessionId = rs.getString("session_id");
+                        String alertTime = rs.getString("alert_time");
+                        double bpm = rs.getDouble("bpm");
+                        double stdSvm = rs.getDouble("std_dev_svm");
+
+                        try (PreparedStatement ackStmt = conn.prepareStatement(
+                                "UPDATE alerts SET acknowledged = 1 WHERE id = ?")) {
+                            ackStmt.setInt(1, alertId);
+                            ackStmt.executeUpdate();
+                        }
+
+                        out.println("ALERT_FOUND;" + patientId + ";" + sessionId + ";" + alertTime + ";" + bpm + ";" + stdSvm);
+                    } else {
+                        out.println("NO_ALERT");
+                    }
+                }
+
+            } else if (message.startsWith("GET_JOURNALS;")) {
+                String patientId = message.split(";", 2)[1];
+                try (PreparedStatement pstmt = conn.prepareStatement(
+                        "SELECT entry_date, aura, sleep_hours, stress_level, notes FROM journals WHERE patient_id = ? ORDER BY id DESC")) {
+                    pstmt.setString(1, patientId);
+                    try (ResultSet rs = pstmt.executeQuery()) {
+                        while (rs.next()) {
+                            out.println("JOURNAL_ROW;"
+                                    + rs.getString("entry_date") + ";"
+                                    + rs.getInt("aura") + ";"
+                                    + rs.getDouble("sleep_hours") + ";"
+                                    + rs.getInt("stress_level") + ";"
+                                    + rs.getString("notes"));
+                        }
+                    }
+                }
+                out.println("END_JOURNALS");
+
+            } else if (message.startsWith("GET_SESSIONS;")) {
+                String patientId = message.split(";", 2)[1];
+                try (PreparedStatement pstmt = conn.prepareStatement(
+                        "SELECT session_id, start_time, end_time FROM sessions WHERE patient_id = ? ORDER BY rowid DESC")) {
+                    pstmt.setString(1, patientId);
+                    try (ResultSet rs = pstmt.executeQuery()) {
+                        while (rs.next()) {
+                            String endTime = rs.getString("end_time");
+                            out.println("SESSION_ROW;"
+                                    + rs.getString("session_id") + ";"
+                                    + rs.getString("start_time") + ";"
+                                    + (endTime != null ? endTime : "In Progress"));
+                        }
+                    }
+                }
+                out.println("END_SESSIONS");
+
+            } else if (message.startsWith("GET_SIGNALS;")) {
+                String sessionId = message.split(";", 2)[1];
+                try (PreparedStatement pstmt = conn.prepareStatement(
+                        "SELECT elapsed_ms, acc_x, acc_y, acc_z, ecg_raw FROM biosignals WHERE session_id = ? ORDER BY id ASC")) {
+                    pstmt.setString(1, sessionId);
+                    try (ResultSet rs = pstmt.executeQuery()) {
+                        while (rs.next()) {
+                            out.println("SIGNAL_ROW;"
+                                    + rs.getLong("elapsed_ms") + ";"
+                                    + rs.getInt("acc_x") + ";"
+                                    + rs.getInt("acc_y") + ";"
+                                    + rs.getInt("acc_z") + ";"
+                                    + rs.getInt("ecg_raw"));
+                        }
+                    }
+                }
+                out.println("END_SIGNALS");
+
+            } else if (message.startsWith("ADD_CLINICAL_NOTE;")) {
+                // Format: ADD_CLINICAL_NOTE;patientId;sessionId;noteTime;doctorComment
+                String[] parts = message.split(";", 5);
+                if (parts.length >= 5) {
+                    String patientId = parts[1];
+                    String sessionId = parts[2];
+                    String noteTime = parts[3];
+                    String doctorComment = parts[4];
+
+                    try (PreparedStatement pstmt = conn.prepareStatement(
+                            "INSERT INTO clinical_notes (patient_id, session_id, note_time, doctor_comment) VALUES (?, ?, ?, ?)")) {
+                        pstmt.setString(1, patientId);
+                        pstmt.setString(2, sessionId);
+                        pstmt.setString(3, noteTime);
+                        pstmt.setString(4, doctorComment);
+                        pstmt.executeUpdate();
+                    }
+
+                    System.out.println("[SERVER] Added clinical annotation for " + patientId + " / " + sessionId);
+                    out.println("ACK_CLINICAL_NOTE");
+                } else {
+                    out.println("ERR_INVALID_CLINICAL_NOTE");
+                }
+
+            } else if (message.startsWith("GET_CLINICAL_NOTES;")) {
+                String sessionId = message.split(";", 2)[1];
+                try (PreparedStatement pstmt = conn.prepareStatement(
+                        "SELECT note_time, doctor_comment FROM clinical_notes WHERE session_id = ? ORDER BY id ASC")) {
+                    pstmt.setString(1, sessionId);
+                    try (ResultSet rs = pstmt.executeQuery()) {
+                        while (rs.next()) {
+                            out.println("NOTE_ROW;"
+                                    + rs.getString("note_time") + ";"
+                                    + rs.getString("doctor_comment"));
+                        }
+                    }
+                }
+                out.println("END_CLINICAL_NOTES");
+
+            } else if (message.startsWith("LOGOUT;")) {
+                String patientId = message.split(";", 2)[1];
+                System.out.println("[SERVER] Patient portal session closed for " + patientId);
+                out.println("ACK_LOGOUT");
+
+            } else {
+                out.println("ERR_UNKNOWN_COMMAND");
             }
+
+        } catch (SQLException e) {
+            System.err.println("[SERVER DB ERROR] " + e.getMessage());
+            out.println("ERR_DATABASE;" + e.getMessage());
+        } catch (Exception e) {
+            System.err.println("[SERVER PROTOCOL ERROR] " + e.getMessage());
+            out.println("ERR_PROTOCOL;" + e.getMessage());
         }
     }
 }

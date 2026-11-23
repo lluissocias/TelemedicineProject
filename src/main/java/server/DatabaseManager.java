@@ -9,67 +9,97 @@ public class DatabaseManager {
 
     private static final String DB_URL = "jdbc:sqlite:" + ConfigLoader.getDbPath();
 
-    public static Connection connect() throws SQLException {
-        return DriverManager.getConnection(DB_URL);
+    public static Connection getConnection() throws SQLException {
+        Connection conn = DriverManager.getConnection(DB_URL);
+        try (Statement stmt = conn.createStatement()) {
+            // Wait up to 5 seconds if another thread or test process is accessing SQLite
+            stmt.execute("PRAGMA busy_timeout = 5000;");
+        }
+        return conn;
     }
 
     public static void initializeDatabase() {
-        String createJournalsTable = "CREATE TABLE IF NOT EXISTS journals ("
-                + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                + "patient_id TEXT NOT NULL, "
-                + "entry_date TEXT NOT NULL, "
-                + "aura INTEGER NOT NULL, "
-                + "sleep_hours REAL NOT NULL, "
-                + "stress_level INTEGER NOT NULL, "
-                + "notes TEXT"
-                + ");";
+        String createJournalsTable = """
+                CREATE TABLE IF NOT EXISTS journals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    journal_code TEXT,
+                    patient_id TEXT NOT NULL,
+                    entry_date TEXT NOT NULL,
+                    aura INTEGER NOT NULL,
+                    sleep_hours REAL NOT NULL,
+                    stress_level INTEGER NOT NULL,
+                    notes TEXT
+                );
+                """;
 
-        String createSessionsTable = "CREATE TABLE IF NOT EXISTS sessions ("
-                + "session_id TEXT PRIMARY KEY, "
-                + "patient_id TEXT NOT NULL, "
-                + "start_time TEXT NOT NULL, "
-                + "end_time TEXT"
-                + ");";
+        String createSessionsTable = """
+                CREATE TABLE IF NOT EXISTS sessions (
+                    session_id TEXT PRIMARY KEY,
+                    patient_id TEXT NOT NULL,
+                    start_time TEXT NOT NULL,
+                    end_time TEXT
+                );
+                """;
 
-        String createBiosignalsTable = "CREATE TABLE IF NOT EXISTS biosignals ("
-                + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                + "session_id TEXT NOT NULL, "
-                + "elapsed_ms INTEGER NOT NULL, "
-                + "seq INTEGER NOT NULL, "
-                + "acc_x INTEGER NOT NULL, "
-                + "acc_y INTEGER NOT NULL, "
-                + "acc_z INTEGER NOT NULL, "
-                + "ecg_raw INTEGER NOT NULL"
-                + ");";
+        String createBiosignalsTable = """
+                CREATE TABLE IF NOT EXISTS biosignals (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    session_id TEXT NOT NULL,
+                    elapsed_ms INTEGER NOT NULL,
+                    seq INTEGER NOT NULL,
+                    acc_x INTEGER NOT NULL,
+                    acc_y INTEGER NOT NULL,
+                    acc_z INTEGER NOT NULL,
+                    ecg_raw INTEGER NOT NULL,
+                    FOREIGN KEY (session_id) REFERENCES sessions(session_id)
+                );
+                """;
 
-        String createAlertsTable = "CREATE TABLE IF NOT EXISTS alerts ("
-                + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                + "patient_id TEXT NOT NULL, "
-                + "session_id TEXT NOT NULL, "
-                + "alert_time TEXT NOT NULL, "
-                + "bpm REAL NOT NULL, "
-                + "std_dev_svm REAL NOT NULL, "
-                + "acknowledged INTEGER DEFAULT 0"
-                + ");";
+        String createAlertsTable = """
+                CREATE TABLE IF NOT EXISTS alerts (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    patient_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    alert_time TEXT NOT NULL,
+                    bpm REAL NOT NULL,
+                    std_dev_svm REAL NOT NULL,
+                    acknowledged INTEGER NOT NULL DEFAULT 0
+                );
+                """;
 
-        String createClinicalNotesTable = "CREATE TABLE IF NOT EXISTS clinical_notes ("
-                + "id INTEGER PRIMARY KEY AUTOINCREMENT, "
-                + "patient_id TEXT NOT NULL, "
-                + "session_id TEXT NOT NULL, "
-                + "note_time TEXT NOT NULL, "
-                + "doctor_comment TEXT NOT NULL"
-                + ");";
+        String createClinicalNotesTable = """
+                CREATE TABLE IF NOT EXISTS clinical_notes (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    patient_id TEXT NOT NULL,
+                    session_id TEXT NOT NULL,
+                    note_time TEXT NOT NULL,
+                    doctor_comment TEXT NOT NULL
+                );
+                """;
 
-        try (Connection conn = connect();
+        try (Connection conn = getConnection();
              Statement stmt = conn.createStatement()) {
+
+            // Enable Write-Ahead Logging (WAL) for concurrent reads & writes without locking
+            stmt.execute("PRAGMA journal_mode = WAL;");
+            stmt.execute("PRAGMA synchronous = NORMAL;");
+
             stmt.execute(createJournalsTable);
+            try {
+                stmt.execute("ALTER TABLE journals ADD COLUMN journal_code TEXT;");
+            } catch (SQLException ignored) {
+                // Column already exists
+            }
+
             stmt.execute(createSessionsTable);
             stmt.execute(createBiosignalsTable);
             stmt.execute(createAlertsTable);
             stmt.execute(createClinicalNotesTable);
-            System.out.println("[DB] Database initialized successfully (" + ConfigLoader.getDbPath() + ").");
+
+            System.out.println("[DATABASE] SQLite database initialized successfully in WAL mode (" + ConfigLoader.getDbPath() + ").");
         } catch (SQLException e) {
-            System.err.println("[DB ERROR] Failed to initialize database: " + e.getMessage());
+            System.err.println("[DATABASE ERROR] Failed to initialize schema: " + e.getMessage());
+            e.printStackTrace();
         }
     }
 }

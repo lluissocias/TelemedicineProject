@@ -788,8 +788,7 @@ public class PatientGUI extends JFrame {
     }
 
     private void onStartRecordingClicked() {
-        currentSessionId = "SES_" + System.currentTimeMillis();
-        isRecording = true;
+        currentSessionId = "SES_" + assignedPatientId + "_" + System.currentTimeMillis();        isRecording = true;
         emergencyDispatched = false;
         elapsedSeconds = 0;
         timerLabel.setText("00:00");
