@@ -992,7 +992,11 @@ public class PatientGUI extends JFrame {
             System.out.println("[BITALINO] Connecting to: " + port + " at " + samplingHz + " Hz");
             bitalino.open(port, samplingHz);
             Thread.sleep(1500);
-            bitalino.start(new int[]{0, 3, 4, 5});
+
+            // Board Kit Hardware Mapping:
+            // Channel A2 (index 1) = ECG sensor
+            // Channel A5 (index 4) = On-board Accelerometer (ACC)
+            bitalino.start(new int[]{1, 4});
 
             try (Socket socket = new Socket(SERVER_HOST, SERVER_PORT);
                  PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
@@ -1004,10 +1008,10 @@ public class PatientGUI extends JFrame {
                         for (Frame f : frames) {
                             long elapsedMs = System.currentTimeMillis() - sessionStartTime;
 
-                            int ecgVal = f.analog[0];
-                            int accXVal = f.analog[1];
-                            int accYVal = f.analog[2];
-                            int accZVal = f.analog[3];
+                            int ecgVal = f.analog[0];   // A2 (ECG)
+                            int accXVal = 512;          // 0.0 g baseline
+                            int accYVal = 512;          // 0.0 g baseline
+                            int accZVal = f.analog[1];  // A5 (On-board ACC)
 
                             String dataMessage = String.format("DATA;%s;%s;%d;%d;%d;%d;%d;%d",
                                     patientId, sessionId, elapsedMs, f.seq, accXVal, accYVal, accZVal, ecgVal);

@@ -53,7 +53,7 @@ public class DoctorGUI extends JFrame {
     private JButton loadDataButton;
     private JLabel statusLabel;
 
-    // In-UI Live Emergency & Clinical Notification Banner (styled with DoctorGUI theme)
+    // In-UI Live Emergency & Clinical Notification Banner
     private JPanel emergencyDispatchCard;
     private JLabel emergencyHeadlineLabel;
     private JLabel emergencyDetailsLabel;
@@ -166,7 +166,7 @@ public class DoctorGUI extends JFrame {
         topCard.add(searchLeft, BorderLayout.WEST);
         topCard.add(statusLabel, BorderLayout.EAST);
 
-        // Cohesive Doctor Banner (Navy/Ice-Blue default, High-Risk Crimson on seizure dispatch)
+        // Cohesive Doctor Banner
         emergencyDispatchCard = new JPanel(new BorderLayout(12, 0));
         emergencyDispatchCard.setBackground(INFO_BLUE_BG);
         emergencyDispatchCard.setBorder(BorderFactory.createCompoundBorder(
@@ -201,7 +201,7 @@ public class DoctorGUI extends JFrame {
 
         // 3. Central split
         JSplitPane mainVerticalSplit = new JSplitPane(JSplitPane.VERTICAL_SPLIT);
-        mainVerticalSplit.setResizeWeight(0.46);
+        mainVerticalSplit.setResizeWeight(0.42);
         mainVerticalSplit.setBorder(null);
         mainVerticalSplit.setOpaque(false);
 
@@ -223,7 +223,7 @@ public class DoctorGUI extends JFrame {
         journalsCard.add(new JScrollPane(journalTable), BorderLayout.CENTER);
         tablesSplitPane.setTopComponent(journalsCard);
 
-        JPanel sessionsCard = createSectionCard("Recorded Telemetry Sessions (ECG + Triaxial ACC)");
+        JPanel sessionsCard = createSectionCard("Recorded Telemetry Sessions (ECG + ACC)");
         String[] sessionCols = {"Session ID", "Start Time", "End Time"};
         sessionsTableModel = new DefaultTableModel(sessionCols, 0) {
             @Override
@@ -260,7 +260,7 @@ public class DoctorGUI extends JFrame {
         bottomCard.add(actionBar, BorderLayout.NORTH);
 
         JSplitPane analysisSplit = new JSplitPane(JSplitPane.HORIZONTAL_SPLIT);
-        analysisSplit.setResizeWeight(0.38);
+        analysisSplit.setResizeWeight(0.35);
         analysisSplit.setBorder(null);
         analysisSplit.setOpaque(false);
 
@@ -299,7 +299,7 @@ public class DoctorGUI extends JFrame {
         leftReportContainer.add(reportScroll, BorderLayout.CENTER);
         analysisSplit.setLeftComponent(leftReportContainer);
 
-        chartPanel = new SignalChartPanel();
+        chartPanel = new SignalChartPanel(true);
         analysisSplit.setRightComponent(chartPanel);
 
         bottomCard.add(analysisSplit, BorderLayout.CENTER);
@@ -311,7 +311,7 @@ public class DoctorGUI extends JFrame {
         add(rootPanel);
     }
 
-    // --- PROGRAMMATIC VECTOR LOGO (ZERO EXTERNAL ASSETS / COPYRIGHT SAFE) ---
+    // --- PROGRAMMATIC VECTOR LOGO ---
 
     private static Icon createNeuroMonitorLogo(int size) {
         return new Icon() {
@@ -371,7 +371,7 @@ public class DoctorGUI extends JFrame {
 
     private void showDoctorBannerNotice(String headline, String details, boolean isWarning) {
         if (hasActiveEmergency) {
-            return; // Keep active seizure dispatch visible until acknowledged
+            return;
         }
         if (isWarning) {
             emergencyDispatchCard.setBackground(RISK_MOD_BG);
@@ -422,7 +422,7 @@ public class DoctorGUI extends JFrame {
         return lines;
     }
 
-    // --- IN-UI LIVE EMERGENCY DISPATCH LISTENER (POLLS SERVER EVERY 2 SECONDS) ---
+    // --- IN-UI LIVE EMERGENCY DISPATCH LISTENER ---
 
     private void startEmergencyMonitor() {
         emergencyPollingTimer = new Timer(2000, e -> checkIncomingEmergencies());
@@ -467,7 +467,6 @@ public class DoctorGUI extends JFrame {
                 }
             }
         } catch (Exception ignored) {
-            // Server may not be started yet
         }
     }
 
@@ -819,7 +818,7 @@ public class DoctorGUI extends JFrame {
             SignalProcessor.SeizureReport report = SignalProcessor.analyzeSession(samples);
             reportTextArea.setText("Patient: " + patientId
                     + "\nSession: " + sessionId + "\n\n" + report.toString() + notesSection);
-            chartPanel.setSamples(samples);
+            chartPanel.setSessionContext(patientId, sessionId, samples);
 
             updateRiskBanner(report.riskLevel);
             lastAnalyzedSessionId = sessionId;
@@ -986,9 +985,11 @@ public class DoctorGUI extends JFrame {
         }
     }
 
-    // --- INTERACTIVE ZOOMABLE & SCROLLABLE BIOSIGNAL VIEWER ---
+    // --- INTERACTIVE ZOOMABLE, SCROLLABLE & FULL-SCREEN BIOSIGNAL VIEWER ---
     private static class SignalChartPanel extends JPanel {
         private List<SignalProcessor.ProcessedSample> samples = new ArrayList<>();
+        private String patientTitle = "";
+        private String sessionTitle = "";
         private int startIndex = 0;
         private int windowSize = 300;
         private int hoverX = -1;
@@ -1000,20 +1001,21 @@ public class DoctorGUI extends JFrame {
         private final JLabel zoomInfoLabel;
         private final JLabel inspectorLabel;
 
-        public SignalChartPanel() {
+        public SignalChartPanel(boolean allowFullScreenButton) {
             super(new BorderLayout(0, 0));
             setBackground(Color.WHITE);
             setBorder(new LineBorder(BORDER_GRAY, 1));
 
-            JPanel toolbar = new JPanel(new BorderLayout(8, 0));
+            // Clean two-row toolbar so zoom buttons NEVER collide with or cover text labels
+            JPanel toolbar = new JPanel(new GridLayout(2, 1, 0, 3));
             toolbar.setBackground(INFO_BLUE_BG);
             toolbar.setBorder(BorderFactory.createCompoundBorder(
                     BorderFactory.createMatteBorder(0, 0, 1, 0, INFO_BLUE_BORDER),
-                    new EmptyBorder(4, 8, 4, 8)
+                    new EmptyBorder(5, 8, 5, 8)
             ));
 
-            JPanel zoomButtons = new JPanel(new FlowLayout(FlowLayout.LEFT, 4, 0));
-            zoomButtons.setOpaque(false);
+            JPanel buttonRow = new JPanel(new FlowLayout(FlowLayout.LEFT, 6, 0));
+            buttonRow.setOpaque(false);
 
             JButton zoomInBtn = createMiniButton("Zoom +");
             JButton zoomOutBtn = createMiniButton("Zoom -");
@@ -1023,24 +1025,46 @@ public class DoctorGUI extends JFrame {
             zoomOutBtn.addActionListener(e -> zoom(1.50));
             resetBtn.addActionListener(e -> resetView());
 
-            zoomInfoLabel = new JLabel("1.0x");
+            zoomInfoLabel = new JLabel("Zoom: 1.0x");
             zoomInfoLabel.setFont(new Font("SansSerif", Font.BOLD, 11));
             zoomInfoLabel.setForeground(PRIMARY_BLUE);
-            zoomInfoLabel.setBorder(new EmptyBorder(0, 4, 0, 4));
+            zoomInfoLabel.setBorder(new EmptyBorder(0, 4, 0, 8));
 
-            zoomButtons.add(zoomInBtn);
-            zoomButtons.add(zoomOutBtn);
-            zoomButtons.add(resetBtn);
-            zoomButtons.add(zoomInfoLabel);
+            buttonRow.add(zoomInBtn);
+            buttonRow.add(zoomOutBtn);
+            buttonRow.add(resetBtn);
+            buttonRow.add(zoomInfoLabel);
 
-            inspectorLabel = new JLabel("Hover or drag waveform to inspect & pan");
+            if (allowFullScreenButton) {
+                JButton fullScreenBtn = createMiniButton("Full Screen Viewer");
+                fullScreenBtn.setBackground(PRIMARY_BLUE);
+                fullScreenBtn.setForeground(Color.WHITE);
+                fullScreenBtn.setOpaque(true);
+                fullScreenBtn.setBorderPainted(false);
+                fullScreenBtn.addActionListener(e -> openFullScreenDialog());
+                buttonRow.add(fullScreenBtn);
+            }
+
+            inspectorLabel = new JLabel("Move mouse over waveform to inspect values • Wheel/Buttons: Zoom • Drag: Pan");
             inspectorLabel.setFont(new Font("Monospaced", Font.PLAIN, 11));
             inspectorLabel.setForeground(PRIMARY_BLUE);
+            inspectorLabel.setBorder(new EmptyBorder(0, 2, 0, 2));
 
-            toolbar.add(zoomButtons, BorderLayout.WEST);
-            toolbar.add(inspectorLabel, BorderLayout.EAST);
+            toolbar.add(buttonRow);
+            toolbar.add(inspectorLabel);
 
             canvas = new WaveformCanvas();
+            if (allowFullScreenButton) {
+                canvas.addMouseListener(new MouseAdapter() {
+                    @Override
+                    public void mouseClicked(MouseEvent e) {
+                        if (e.getClickCount() == 2 && !samples.isEmpty()) {
+                            openFullScreenDialog();
+                        }
+                    }
+                });
+            }
+
             scrollBar = new JScrollBar(JScrollBar.HORIZONTAL, 0, 100, 0, 100);
             scrollBar.setEnabled(false);
             scrollBar.addAdjustmentListener(e -> {
@@ -1055,28 +1079,79 @@ public class DoctorGUI extends JFrame {
             add(scrollBar, BorderLayout.SOUTH);
         }
 
+        private void openFullScreenDialog() {
+            if (samples == null || samples.isEmpty()) {
+                JOptionPane.showMessageDialog(this,
+                        "Select a session and click 'Analyze Selected Session' first.",
+                        "No Waveform Loaded", JOptionPane.INFORMATION_MESSAGE);
+                return;
+            }
+
+            Window owner = SwingUtilities.getWindowAncestor(this);
+            JDialog dialog = new JDialog(owner,
+                    "Full-Screen Clinical Waveform Inspector — " + patientTitle + " (" + sessionTitle + ")",
+                    Dialog.ModalityType.MODELESS);
+            dialog.setDefaultCloseOperation(JDialog.DISPOSE_ON_CLOSE);
+
+            Dimension screen = Toolkit.getDefaultToolkit().getScreenSize();
+            dialog.setSize((int) (screen.width * 0.94), (int) (screen.height * 0.88));
+            dialog.setLocationRelativeTo(null);
+
+            JPanel wrapper = new JPanel(new BorderLayout(0, 8));
+            wrapper.setBackground(BG_LIGHT);
+            wrapper.setBorder(new EmptyBorder(10, 12, 10, 12));
+
+            JPanel topInfo = new JPanel(new BorderLayout());
+            topInfo.setBackground(PRIMARY_BLUE);
+            topInfo.setBorder(new EmptyBorder(10, 14, 10, 14));
+
+            JLabel title = new JLabel("Expanded Clinical Signal Inspector  |  " + patientTitle + "  —  " + sessionTitle);
+            title.setFont(new Font("SansSerif", Font.BOLD, 15));
+            title.setForeground(Color.WHITE);
+
+            JButton closeBtn = new JButton("Close Full Screen");
+            closeBtn.setFont(new Font("SansSerif", Font.BOLD, 12));
+            closeBtn.addActionListener(e -> dialog.dispose());
+
+            topInfo.add(title, BorderLayout.WEST);
+            topInfo.add(closeBtn, BorderLayout.EAST);
+
+            SignalChartPanel expandedChart = new SignalChartPanel(false);
+            expandedChart.setSessionContext(patientTitle, sessionTitle, new ArrayList<>(samples));
+
+            wrapper.add(topInfo, BorderLayout.NORTH);
+            wrapper.add(expandedChart, BorderLayout.CENTER);
+
+            dialog.setContentPane(wrapper);
+            dialog.setVisible(true);
+        }
+
         private JButton createMiniButton(String text) {
             JButton b = new JButton(text);
             b.setFont(new Font("SansSerif", Font.BOLD, 11));
             b.setForeground(PRIMARY_BLUE);
-            b.setMargin(new Insets(2, 7, 2, 7));
+            b.setMargin(new Insets(3, 8, 3, 8));
             b.setFocusPainted(false);
             b.setCursor(new Cursor(Cursor.HAND_CURSOR));
             return b;
         }
 
-        public void setSamples(List<SignalProcessor.ProcessedSample> samples) {
+        public void setSessionContext(String patientId, String sessionId, List<SignalProcessor.ProcessedSample> samples) {
+            this.patientTitle = (patientId != null) ? patientId : "";
+            this.sessionTitle = (sessionId != null) ? sessionId : "";
             this.samples = (samples != null) ? samples : new ArrayList<>();
             resetView();
         }
 
         public void clearData() {
             this.samples = new ArrayList<>();
+            this.patientTitle = "";
+            this.sessionTitle = "";
             this.startIndex = 0;
             this.windowSize = 300;
             this.hoverX = -1;
-            inspectorLabel.setText("Hover or drag waveform to inspect & pan");
-            zoomInfoLabel.setText("1.0x");
+            inspectorLabel.setText("Move mouse over waveform to inspect values • Wheel/Buttons: Zoom • Drag: Pan");
+            zoomInfoLabel.setText("Zoom: 1.0x");
             scrollBar.setEnabled(false);
             canvas.repaint();
         }
@@ -1122,7 +1197,7 @@ public class DoctorGUI extends JFrame {
             scrollBar.setUnitIncrement(Math.max(1, windowSize / 15));
 
             double zoomFactor = (double) total / windowSize;
-            zoomInfoLabel.setText(String.format(Locale.US, "%.1fx", zoomFactor));
+            zoomInfoLabel.setText(String.format(Locale.US, "Zoom: %.1fx", zoomFactor));
             updatingScrollBar = false;
         }
 
@@ -1150,7 +1225,7 @@ public class DoctorGUI extends JFrame {
                     public void mouseExited(MouseEvent e) {
                         hoverX = -1;
                         if (!samples.isEmpty()) {
-                            inspectorLabel.setText("Wheel/Buttons: Zoom | Drag: Pan | Hover: Inspect");
+                            inspectorLabel.setText("Move mouse over waveform to inspect values • Wheel/Buttons: Zoom • Drag: Pan");
                         }
                         repaint();
                     }
@@ -1185,7 +1260,7 @@ public class DoctorGUI extends JFrame {
             @Override
             protected void paintComponent(Graphics g) {
                 super.paintComponent(g);
-                Graphics2D g2 = (Graphics2D) g;
+                Graphics2D g2 = (Graphics2D) g.create();
                 g2.setRenderingHint(RenderingHints.KEY_ANTIALIASING, RenderingHints.VALUE_ANTIALIAS_ON);
 
                 int w = getWidth();
@@ -1198,43 +1273,48 @@ public class DoctorGUI extends JFrame {
                     FontMetrics fm = g2.getFontMetrics();
                     int textX = Math.max(12, (w - fm.stringWidth(placeholder)) / 2);
                     g2.drawString(placeholder, textX, h / 2);
+                    g2.dispose();
                     return;
                 }
 
                 int endIdx = Math.min(samples.size(), startIndex + windowSize);
                 List<SignalProcessor.ProcessedSample> visible = samples.subList(startIndex, endIdx);
                 if (visible.size() < 2) {
+                    g2.dispose();
                     return;
                 }
 
                 int midY = h / 2;
+                int padX = 14;
+                int plotW = w - 2 * padX;
+
+                // Divider line & vertical grid
                 g2.setColor(new Color(225, 230, 238));
                 g2.drawLine(10, midY, w - 10, midY);
 
-                int padX = 14;
-                int plotW = w - 2 * padX;
                 g2.setColor(new Color(241, 245, 249));
                 for (int grid = 1; grid < 5; grid++) {
                     int gx = padX + (plotW * grid) / 5;
-                    g2.drawLine(gx, 22, gx, h - 18);
+                    g2.drawLine(gx, 24, gx, h - 10);
                 }
 
                 double startSec = visible.get(0).elapsedMs / 1000.0;
                 double endSec = visible.get(visible.size() - 1).elapsedMs / 1000.0;
 
+                // Top header labels (protected from waveform overlap)
                 g2.setFont(new Font("SansSerif", Font.BOLD, 11));
                 g2.setColor(new Color(210, 35, 45));
-                g2.drawString("ECG Signal (mV)", 14, 16);
+                g2.drawString("ECG Signal (mV)", 14, 17);
 
                 g2.setColor(PRIMARY_BLUE);
-                g2.drawString("Accelerometer Magnitude SVM (g)", 14, midY + 16);
+                g2.drawString("Accelerometer Magnitude SVM (g)", 14, midY + 17);
 
                 g2.setFont(new Font("Monospaced", Font.PLAIN, 10));
                 g2.setColor(new Color(100, 116, 139));
                 String rangeStr = String.format(Locale.US, "Window: %.2fs - %.2fs (%d samples)",
                         startSec, endSec, visible.size());
                 FontMetrics fm = g2.getFontMetrics();
-                g2.drawString(rangeStr, Math.max(14, w - fm.stringWidth(rangeStr) - 14), 16);
+                g2.drawString(rangeStr, Math.max(14, w - fm.stringWidth(rangeStr) - 14), 17);
 
                 double minEcg = Double.MAX_VALUE, maxEcg = -Double.MAX_VALUE;
                 double minSvm = Double.MAX_VALUE, maxSvm = -Double.MAX_VALUE;
@@ -1248,30 +1328,45 @@ public class DoctorGUI extends JFrame {
                 if (maxEcg - minEcg < 0.01) { maxEcg += 0.5; minEcg -= 0.5; }
                 if (maxSvm - minSvm < 0.01) { maxSvm += 0.5; minSvm -= 0.5; }
 
-                int topH = midY - 28;
-                int botH = (h - midY) - 28;
+                int ecgTop = 24;
+                int ecgBot = midY - 8;
+                int topH = Math.max(10, ecgBot - ecgTop);
+
+                int svmTop = midY + 24;
+                int svmBot = h - 8;
+                int botH = Math.max(10, svmBot - svmTop);
 
                 g2.setStroke(new BasicStroke(1.6f));
 
+                // Clip ECG drawing strictly to its region
+                Shape oldClip = g2.getClip();
+                g2.setClip(padX, ecgTop, plotW, topH);
+                g2.setColor(new Color(215, 40, 50));
                 for (int i = 0; i < visible.size() - 1; i++) {
                     int x1 = padX + (int) ((double) i / (visible.size() - 1) * plotW);
                     int x2 = padX + (int) ((double) (i + 1) / (visible.size() - 1) * plotW);
-
                     double normEcg1 = (visible.get(i).ecgMv - minEcg) / (maxEcg - minEcg);
                     double normEcg2 = (visible.get(i + 1).ecgMv - minEcg) / (maxEcg - minEcg);
-                    int yEcg1 = (midY - 8) - (int) (normEcg1 * topH);
-                    int yEcg2 = (midY - 8) - (int) (normEcg2 * topH);
-                    g2.setColor(new Color(215, 40, 50));
+                    int yEcg1 = ecgBot - (int) (normEcg1 * topH);
+                    int yEcg2 = ecgBot - (int) (normEcg2 * topH);
                     g2.drawLine(x1, yEcg1, x2, yEcg2);
-
-                    double normSvm1 = (visible.get(i).svm - minSvm) / (maxSvm - minSvm);
-                    double normSvm2 = (visible.get(i + 1).svm - minSvm) / (maxSvm - minSvm);
-                    int ySvm1 = (h - 8) - (int) (normSvm1 * botH);
-                    int ySvm2 = (h - 8) - (int) (normSvm2 * botH);
-                    g2.setColor(ACCENT_BLUE);
-                    g2.drawLine(x1, ySvm1, x2, ySvm2);
                 }
 
+                // Clip SVM drawing strictly to its region
+                g2.setClip(padX, svmTop, plotW, botH);
+                g2.setColor(ACCENT_BLUE);
+                for (int i = 0; i < visible.size() - 1; i++) {
+                    int x1 = padX + (int) ((double) i / (visible.size() - 1) * plotW);
+                    int x2 = padX + (int) ((double) (i + 1) / (visible.size() - 1) * plotW);
+                    double normSvm1 = (visible.get(i).svm - minSvm) / (maxSvm - minSvm);
+                    double normSvm2 = (visible.get(i + 1).svm - minSvm) / (maxSvm - minSvm);
+                    int ySvm1 = svmBot - (int) (normSvm1 * botH);
+                    int ySvm2 = svmBot - (int) (normSvm2 * botH);
+                    g2.drawLine(x1, ySvm1, x2, ySvm2);
+                }
+                g2.setClip(oldClip);
+
+                // Mouse crosshair cursor inspector
                 if (hoverX >= padX && hoverX <= padX + plotW) {
                     double ratio = (double) (hoverX - padX) / plotW;
                     int idx = Math.max(0, Math.min(visible.size() - 1, (int) Math.round(ratio * (visible.size() - 1))));
@@ -1280,22 +1375,23 @@ public class DoctorGUI extends JFrame {
                     int cx = padX + (int) ((double) idx / (visible.size() - 1) * plotW);
                     g2.setColor(new Color(25, 75, 145, 160));
                     g2.setStroke(new BasicStroke(1.0f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL, 0, new float[]{4}, 0));
-                    g2.drawLine(cx, 20, cx, h - 6);
+                    g2.drawLine(cx, 22, cx, h - 6);
 
                     double normEcg = (hovered.ecgMv - minEcg) / (maxEcg - minEcg);
-                    int cyEcg = (midY - 8) - (int) (normEcg * topH);
+                    int cyEcg = ecgBot - (int) (normEcg * topH);
                     g2.setColor(new Color(215, 40, 50));
                     g2.fillOval(cx - 4, cyEcg - 4, 8, 8);
 
                     double normSvm = (hovered.svm - minSvm) / (maxSvm - minSvm);
-                    int cySvm = (h - 8) - (int) (normSvm * botH);
+                    int cySvm = svmBot - (int) (normSvm * botH);
                     g2.setColor(ACCENT_BLUE);
                     g2.fillOval(cx - 4, cySvm - 4, 8, 8);
 
                     inspectorLabel.setText(String.format(Locale.US,
-                            "t=%.2fs | ECG=%+.2f mV | SVM=%.2f g",
+                            "Cursor: t = %.2fs  |  ECG = %+.2f mV  |  Accelerometer SVM = %.2f g",
                             hovered.elapsedMs / 1000.0, hovered.ecgMv, hovered.svm));
                 }
+                g2.dispose();
             }
         }
     }
