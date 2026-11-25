@@ -39,7 +39,7 @@ public class PatientGUI extends JFrame {
     private static final Color SUCCESS_GREEN = new Color(16, 130, 85);
     private static final Color DANGER_RED = new Color(200, 45, 50);
     private static final Color DANGER_BG = new Color(254, 226, 226);
-    private static final Color WARN_AMBER = new Color(180, 83, 9);
+    private static final Color WARN_AMBER = new Color(217, 119, 6);
     private static final Color WARN_BG = new Color(254, 243, 199);
     private static final Color NEUTRAL_GRAY = new Color(100, 115, 135);
     private static final Color BG_LIGHT = new Color(240, 249, 255);        // Soft Ice-Sky Background (#F0F9FF)
@@ -78,6 +78,7 @@ public class PatientGUI extends JFrame {
     private JRadioButton bitalinoRadio;
     private JButton startRecordingButton;
     private JButton stopRecordingButton;
+    private JButton cancelFalseAlarmButton;
     private JLabel statusLabel;
     private JLabel timerLabel;
     private LiveSignalChartPanel liveChartPanel;
@@ -88,6 +89,7 @@ public class PatientGUI extends JFrame {
     // Session control flags
     private volatile boolean isRecording = false;
     private volatile boolean emergencyDispatched = false;
+    private volatile long alarmCooldownUntilMs = 0L;
     private String currentSessionId = null;
     private Timer recordingTimer;
     private int elapsedSeconds = 0;
@@ -103,10 +105,10 @@ public class PatientGUI extends JFrame {
         cardLayout.show(mainContainer, CARD_LOGIN);
 
         Dimension screenSize = Toolkit.getDefaultToolkit().getScreenSize();
-        int width = Math.min((int) (screenSize.width * 0.9), 660);
-        int height = Math.min((int) (screenSize.height * 0.92), 840);
+        int width = Math.min((int) (screenSize.width * 0.9), 700);
+        int height = Math.min((int) (screenSize.height * 0.92), 860);
         setSize(width, height);
-        setMinimumSize(new Dimension(580, 750));
+        setMinimumSize(new Dimension(620, 760));
         setLocationRelativeTo(null);
 
         SwingUtilities.invokeLater(() -> loginIdInput.requestFocusInWindow());
@@ -366,6 +368,7 @@ public class PatientGUI extends JFrame {
         patientBannerCard.add(patientTitleLabel, BorderLayout.WEST);
         patientBannerCard.add(sessionStatusBadge, BorderLayout.EAST);
 
+        // SECTION 1: DAILY SYMPTOM DIARY (NO FALSE ALARM BUTTON HERE)
         JPanel journalCard = createSectionCard("1. Daily Symptom Diary (Quantified Self)");
 
         JPanel formGrid = new JPanel(new GridBagLayout());
@@ -419,6 +422,7 @@ public class PatientGUI extends JFrame {
         sendBtnBar.add(sendSymptomsButton);
         journalCard.add(sendBtnBar, BorderLayout.SOUTH);
 
+        // SECTION 2: LIVE TELEMETRY + AUTO-EMERGENCY + CANCEL FALSE ALARM BUTTON
         JPanel sessionCard = createSectionCard("2. Live Biosignal Telemetry & Auto-Emergency Detection");
 
         JPanel sessionBody = new JPanel();
@@ -437,7 +441,7 @@ public class PatientGUI extends JFrame {
 
         simulatedNormalRadio = new JRadioButton("Simulated: Normal Resting Baseline (~72 BPM)", true);
         simulatedSeizureRadio = new JRadioButton("Simulated: Tonic-Clonic Seizure Event (~135 BPM)");
-        bitalinoRadio = new JRadioButton("Real BITalino Device (Bluetooth)");
+        bitalinoRadio = new JRadioButton("Real BITalino Device (Bluetooth: A2=ECG, A5=ACC)");
 
         Font radioFont = new Font("SansSerif", Font.PLAIN, 13);
         simulatedNormalRadio.setFont(radioFont);
@@ -461,18 +465,24 @@ public class PatientGUI extends JFrame {
         modePanel.add(simulatedSeizureRadio);
         modePanel.add(bitalinoRadio);
 
-        JPanel controlRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 14, 6));
+        JPanel controlRow = new JPanel(new FlowLayout(FlowLayout.CENTER, 10, 6));
         controlRow.setOpaque(false);
 
         startRecordingButton = createStyledButton("Start Recording", SUCCESS_GREEN);
         stopRecordingButton = createStyledButton("Stop & Save Session", DANGER_RED);
         stopRecordingButton.setEnabled(false);
 
+        cancelFalseAlarmButton = createStyledButton("Cancel False Alarm (I'm OK)", NEUTRAL_GRAY);
+        cancelFalseAlarmButton.setEnabled(false);
+        cancelFalseAlarmButton.setToolTipText("Press if an alarm triggered due to sudden movement without a seizure");
+
         startRecordingButton.addActionListener(e -> onStartRecordingClicked());
         stopRecordingButton.addActionListener(e -> onStopRecordingClicked());
+        cancelFalseAlarmButton.addActionListener(e -> onCancelFalseAlarmClicked());
 
         controlRow.add(startRecordingButton);
         controlRow.add(stopRecordingButton);
+        controlRow.add(cancelFalseAlarmButton);
 
         JPanel statusRow = new JPanel(new BorderLayout(10, 0));
         statusRow.setBackground(BG_LIGHT);
@@ -716,7 +726,7 @@ public class PatientGUI extends JFrame {
         btn.setBorderPainted(false);
         btn.setFocusPainted(false);
         btn.setCursor(new Cursor(Cursor.HAND_CURSOR));
-        btn.setBorder(new EmptyBorder(8, 18, 8, 18));
+        btn.setBorder(new EmptyBorder(8, 16, 8, 16));
         return btn;
     }
 
@@ -725,12 +735,67 @@ public class PatientGUI extends JFrame {
         stopRecordingButton.setEnabled(false);
         if (enabled) {
             stopRecordingButton.setText("Stop & Save Session");
+            setFalseAlarmButtonActive(false);
         } else {
             stopRecordingButton.setText("Stop (" + MIN_RECORDING_SECONDS + "s)");
         }
         simulatedNormalRadio.setEnabled(enabled);
         simulatedSeizureRadio.setEnabled(enabled);
         bitalinoRadio.setEnabled(enabled);
+    }
+
+    private void setFalseAlarmButtonActive(boolean active) {
+        cancelFalseAlarmButton.setEnabled(active);
+        cancelFalseAlarmButton.setBackground(active ? WARN_AMBER : NEUTRAL_GRAY);
+    }
+
+    // --- PATIENT FALSE-ALARM CANCELLATION ---
+
+    private void onCancelFalseAlarmClicked() {
+        if (!emergencyDispatched) {
+            return;
+        }
+
+        JPanel confirmPanel = new JPanel(new BorderLayout(0, 6));
+        JLabel title = new JLabel("Confirm False Alarm Cancellation (" + assignedPatientId + ")");
+        title.setFont(new Font("SansSerif", Font.BOLD, 13));
+        title.setForeground(WARN_AMBER);
+        JLabel body = new JLabel("<html>Are you sure no seizure occurred and you want to cancel the emergency alarm?<br>"
+                + "A self-report notice will be sent to the Hospital Server.</html>");
+        confirmPanel.add(title, BorderLayout.NORTH);
+        confirmPanel.add(body, BorderLayout.CENTER);
+
+        int confirm = JOptionPane.showConfirmDialog(
+                this,
+                confirmPanel,
+                "NeuroMonitor - Confirm False Alarm Cancellation",
+                JOptionPane.YES_NO_OPTION,
+                JOptionPane.WARNING_MESSAGE
+        );
+        if (confirm != JOptionPane.YES_OPTION) {
+            return;
+        }
+
+        emergencyDispatched = false;
+        // 10-second grace period so residual movement doesn't immediately re-trigger
+        alarmCooldownUntilMs = System.currentTimeMillis() + 10_000L;
+        setFalseAlarmButtonActive(false);
+
+        String cancelTime = getFormattedDateTime();
+        statusLabel.setText("Status: Alarm cancelled by patient — Monitoring resumed");
+        statusLabel.setForeground(SUCCESS_GREEN);
+        showPatientBanner(
+                "False alarm cancelled at " + cancelTime + " — Hospital notified that patient is conscious and safe.",
+                "WARN",
+                true
+        );
+
+        if (currentSessionId != null) {
+            String noteMsg = String.format(Locale.US,
+                    "ADD_CLINICAL_NOTE;%s;%s;%s;[PATIENT SELF-REPORT] False alarm cancelled by patient (sudden movement/agitation - no seizure).",
+                    assignedPatientId, currentSessionId, cancelTime);
+            new Thread(() -> sendSingleMessageToServer(noteMsg)).start();
+        }
     }
 
     // --- REAL-TIME SLIDING WINDOW SEIZURE DETECTION (10 SECONDS) ---
@@ -740,28 +805,36 @@ public class PatientGUI extends JFrame {
         if (emergencyDispatched || window.size() < WINDOW_SIZE_SAMPLES) {
             return;
         }
+        if (System.currentTimeMillis() < alarmCooldownUntilMs) {
+            return;
+        }
 
         SignalProcessor.SeizureReport liveReport = SignalProcessor.analyzeSession(new ArrayList<>(window));
         if ("HIGH".equalsIgnoreCase(liveReport.riskLevel)) {
-            emergencyDispatched = true;
-            String alertTime = getFormattedDateTime();
-
-            String emergencyMsg = String.format(Locale.US, "EMERGENCY;%s;%s;%s;%.1f;%.3f",
-                    patientId, sessionId, alertTime, liveReport.estimatedBpm, liveReport.stdDevSvm);
-            sendSingleMessageToServer(emergencyMsg);
-
-            SwingUtilities.invokeLater(() -> {
-                Toolkit.getDefaultToolkit().beep();
-                statusLabel.setText("EMERGENCY SENT! Seizure detected — Hospital & Caregiver alerted!");
-                statusLabel.setForeground(DANGER_RED);
-                showPatientBanner(
-                        String.format(Locale.US, "EMERGENCY ALERT DISPATCHED  |  HR: %.1f BPM, Movement StdDev: %.3f g — Hospital Notified!",
-                                liveReport.estimatedBpm, liveReport.stdDevSvm),
-                        "ERROR",
-                        false
-                );
-            });
+            triggerEmergencyAlert(patientId, sessionId, liveReport);
         }
+    }
+
+    private void triggerEmergencyAlert(String patientId, String sessionId, SignalProcessor.SeizureReport liveReport) {
+        emergencyDispatched = true;
+        String alertTime = getFormattedDateTime();
+
+        String emergencyMsg = String.format(Locale.US, "EMERGENCY;%s;%s;%s;%.1f;%.3f",
+                patientId, sessionId, alertTime, liveReport.estimatedBpm, liveReport.stdDevSvm);
+        sendSingleMessageToServer(emergencyMsg);
+
+        SwingUtilities.invokeLater(() -> {
+            Toolkit.getDefaultToolkit().beep();
+            setFalseAlarmButtonActive(true);
+            statusLabel.setText("EMERGENCY SENT! Press 'Cancel False Alarm' if you are OK");
+            statusLabel.setForeground(DANGER_RED);
+            showPatientBanner(
+                    String.format(Locale.US, "EMERGENCY ALERT DISPATCHED  |  HR: %.1f BPM, Movement StdDev: %.3f g — Press 'Cancel False Alarm (I'm OK)' if false!",
+                            liveReport.estimatedBpm, liveReport.stdDevSvm),
+                    "ERROR",
+                    false
+            );
+        });
     }
 
     // --- NETWORK AND ACQUISITION LOGIC ---
@@ -788,8 +861,10 @@ public class PatientGUI extends JFrame {
     }
 
     private void onStartRecordingClicked() {
-        currentSessionId = "SES_" + assignedPatientId + "_" + System.currentTimeMillis();        isRecording = true;
+        currentSessionId = "SES_" + assignedPatientId + "_" + System.currentTimeMillis();
+        isRecording = true;
         emergencyDispatched = false;
+        alarmCooldownUntilMs = 0L;
         elapsedSeconds = 0;
         timerLabel.setText("00:00");
         liveChartPanel.clearData();
@@ -1035,24 +1110,10 @@ public class PatientGUI extends JFrame {
 
                             sampleCounter++;
                             if (sampleCounter % samplingHz == 0 && slidingWindow.size() >= windowSamples) {
-                                if (!emergencyDispatched) {
+                                if (!emergencyDispatched && System.currentTimeMillis() >= alarmCooldownUntilMs) {
                                     SignalProcessor.SeizureReport liveReport = SignalProcessor.analyzeSession(new ArrayList<>(slidingWindow));
                                     if ("HIGH".equalsIgnoreCase(liveReport.riskLevel)) {
-                                        emergencyDispatched = true;
-                                        String emergencyMsg = String.format(Locale.US, "EMERGENCY;%s;%s;%s;%.1f;%.3f",
-                                                patientId, sessionId, getFormattedDateTime(), liveReport.estimatedBpm, liveReport.stdDevSvm);
-                                        sendSingleMessageToServer(emergencyMsg);
-                                        SwingUtilities.invokeLater(() -> {
-                                            Toolkit.getDefaultToolkit().beep();
-                                            statusLabel.setText("EMERGENCY SENT! Seizure detected — Hospital alerted!");
-                                            statusLabel.setForeground(DANGER_RED);
-                                            showPatientBanner(
-                                                    String.format(Locale.US, "EMERGENCY ALERT DISPATCHED  |  HR: %.1f BPM, Movement StdDev: %.3f g — Hospital Notified!",
-                                                            liveReport.estimatedBpm, liveReport.stdDevSvm),
-                                                    "ERROR",
-                                                    false
-                                            );
-                                        });
+                                        triggerEmergencyAlert(patientId, sessionId, liveReport);
                                     }
                                 }
                             }
