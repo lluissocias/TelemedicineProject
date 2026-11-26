@@ -96,6 +96,13 @@ public class DatabaseManager {
             stmt.execute(createAlertsTable);
             stmt.execute(createClinicalNotesTable);
 
+            // Indexes for frequent server queries
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_journals_patient ON journals(patient_id);");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_sessions_patient ON sessions(patient_id);");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_biosignals_session ON biosignals(session_id);");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_alerts_ack ON alerts(acknowledged);");
+            stmt.execute("CREATE INDEX IF NOT EXISTS idx_notes_session ON clinical_notes(session_id);");
+
             System.out.println("[DATABASE] SQLite database initialized successfully in WAL mode (" + ConfigLoader.getDbPath() + ").");
         } catch (SQLException e) {
             System.err.println("[DATABASE ERROR] Failed to initialize schema: " + e.getMessage());
