@@ -11,6 +11,8 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.Scanner;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 
@@ -19,6 +21,8 @@ public class HospitalServer {
     private static final int PORT = ConfigLoader.getServerPort();
     private static final AtomicInteger activeClients = new AtomicInteger(0);
     private static final AtomicBoolean running = new AtomicBoolean(true);
+    private static final Object ALERT_LOCK = new Object();
+    private static final ExecutorService clientPool = Executors.newCachedThreadPool();
     private static ServerSocket serverSocket;
 
     public static void main(String[] args) {
@@ -41,7 +45,7 @@ public class HospitalServer {
             while (running.get()) {
                 try {
                     Socket clientSocket = serverSocket.accept();
-                    new Thread(() -> handleClient(clientSocket)).start();
+                    clientPool.submit(() -> handleClient(clientSocket));
                 } catch (SocketException se) {
                     if (!running.get()) {
                         break; // Normal exit during controlled shutdown
@@ -71,6 +75,11 @@ public class HospitalServer {
                 System.out.println("[ADMIN STATUS] Server running on port " + PORT
                         + " | Active client connections: " + activeClients.get());
             } else if ("shutdown".equalsIgnoreCase(cmd)) {
+                if (expectedHash.isEmpty()) {
+                    System.err.println("[ADMIN SECURITY] No administrator password hash configured in config.properties. Shutdown aborted.");
+                    continue;
+                }
+
                 System.out.println("[ADMIN SHUTDOWN] Controlled shutdown initiated.");
                 boolean authenticated = false;
 
@@ -112,6 +121,7 @@ public class HospitalServer {
 
                 System.out.println("[SERVER] Shutting down HospitalServer cleanly...");
                 running.set(false);
+                clientPool.shutdownNow();
                 try {
                     if (serverSocket != null && !serverSocket.isClosed()) {
                         serverSocket.close();
@@ -129,14 +139,15 @@ public class HospitalServer {
     private static void handleClient(Socket socket) {
         activeClients.incrementAndGet();
         try (BufferedReader in = new BufferedReader(new InputStreamReader(socket.getInputStream()));
-             PrintWriter out = new PrintWriter(socket.getOutputStream(), true)) {
+             PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
+             Connection conn = DatabaseManager.getConnection()) {
 
             String line;
             while ((line = in.readLine()) != null) {
                 if (line.trim().isEmpty()) {
                     continue;
                 }
-                processMessage(line.trim(), out);
+                processMessage(line.trim(), out, conn);
             }
         } catch (Exception e) {
             System.err.println("[SERVER CLIENT ERROR] " + e.getMessage());
@@ -148,9 +159,8 @@ public class HospitalServer {
         }
     }
 
-    private static void processMessage(String message, PrintWriter out) {
-        try (Connection conn = DatabaseManager.getConnection()) {
-
+    private static void processMessage(String message, PrintWriter out, Connection conn) {
+        try {
             if (message.startsWith("SYMPTOMS;")) {
                 // Format: SYMPTOMS;patientId;entryDate;aura;sleepHours;stressLevel;notes
                 String[] parts = message.split(";", 7);
@@ -290,27 +300,29 @@ public class HospitalServer {
                 }
 
             } else if ("POLL_ALERT".equals(message)) {
-                try (PreparedStatement selectStmt = conn.prepareStatement(
-                        "SELECT id, patient_id, session_id, alert_time, bpm, std_dev_svm FROM alerts WHERE acknowledged = 0 ORDER BY id ASC LIMIT 1");
-                     ResultSet rs = selectStmt.executeQuery()) {
+                synchronized (ALERT_LOCK) {
+                    try (PreparedStatement selectStmt = conn.prepareStatement(
+                            "SELECT id, patient_id, session_id, alert_time, bpm, std_dev_svm FROM alerts WHERE acknowledged = 0 ORDER BY id ASC LIMIT 1");
+                         ResultSet rs = selectStmt.executeQuery()) {
 
-                    if (rs.next()) {
-                        int alertId = rs.getInt("id");
-                        String patientId = rs.getString("patient_id");
-                        String sessionId = rs.getString("session_id");
-                        String alertTime = rs.getString("alert_time");
-                        double bpm = rs.getDouble("bpm");
-                        double stdSvm = rs.getDouble("std_dev_svm");
+                        if (rs.next()) {
+                            int alertId = rs.getInt("id");
+                            String patientId = rs.getString("patient_id");
+                            String sessionId = rs.getString("session_id");
+                            String alertTime = rs.getString("alert_time");
+                            double bpm = rs.getDouble("bpm");
+                            double stdSvm = rs.getDouble("std_dev_svm");
 
-                        try (PreparedStatement ackStmt = conn.prepareStatement(
-                                "UPDATE alerts SET acknowledged = 1 WHERE id = ?")) {
-                            ackStmt.setInt(1, alertId);
-                            ackStmt.executeUpdate();
+                            try (PreparedStatement ackStmt = conn.prepareStatement(
+                                    "UPDATE alerts SET acknowledged = 1 WHERE id = ?")) {
+                                ackStmt.setInt(1, alertId);
+                                ackStmt.executeUpdate();
+                            }
+
+                            out.println("ALERT_FOUND;" + patientId + ";" + sessionId + ";" + alertTime + ";" + bpm + ";" + stdSvm);
+                        } else {
+                            out.println("NO_ALERT");
                         }
-
-                        out.println("ALERT_FOUND;" + patientId + ";" + sessionId + ";" + alertTime + ";" + bpm + ";" + stdSvm);
-                    } else {
-                        out.println("NO_ALERT");
                     }
                 }
 
