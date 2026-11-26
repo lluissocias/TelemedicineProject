@@ -7,15 +7,19 @@ import java.sql.Statement;
 
 public class DatabaseManager {
 
-    private static final String DB_URL = "jdbc:sqlite:" + ConfigLoader.getDbPath();
+    private static final String DB_URL = "jdbc:sqlite:" + ConfigLoader.getDbPath() + "?busy_timeout=5000";
 
-    public static Connection getConnection() throws SQLException {
+    public static Connection connect() throws SQLException {
         Connection conn = DriverManager.getConnection(DB_URL);
         try (Statement stmt = conn.createStatement()) {
             // Wait up to 5 seconds if another thread or test process is accessing SQLite
             stmt.execute("PRAGMA busy_timeout = 5000;");
         }
         return conn;
+    }
+
+    public static Connection getConnection() throws SQLException {
+        return connect();
     }
 
     public static void initializeDatabase() {
@@ -77,7 +81,7 @@ public class DatabaseManager {
                 );
                 """;
 
-        try (Connection conn = getConnection();
+        try (Connection conn = connect();
              Statement stmt = conn.createStatement()) {
 
             // Enable Write-Ahead Logging (WAL) for concurrent reads & writes without locking
