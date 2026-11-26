@@ -30,6 +30,7 @@ public class PatientGUI extends JFrame {
     private static final int WINDOW_SIZE_SAMPLES = 500;
     private static final int EVALUATION_STEP_SAMPLES = 50; // Evaluate every 1 second
     private static final int MIN_RECORDING_SECONDS = 11;
+    private static final int MAX_RECORDING_SECONDS = 300; // 5 minutes maximum session duration
 
     // Sky-Blue / Cyan Patient Palette (distinct from DoctorGUI's deep navy blue)
     private static final Color PRIMARY_TEAL = new Color(14, 116, 144);     // Rich Teal-Cyan Header (#0E7490)
@@ -520,8 +521,7 @@ public class PatientGUI extends JFrame {
         footerPanel.setOpaque(false);
         footerPanel.setBorder(new EmptyBorder(4, 2, 0, 2));
 
-        JLabel footerHint = new JLabel("Min Session: 11s (10s Alert Window)  |  Server: " + SERVER_HOST + ":" + SERVER_PORT);
-        footerHint.setFont(new Font("SansSerif", Font.ITALIC, 11));
+        JLabel footerHint = new JLabel("Session Limits: Min 11s / Max 5m (10s Alert Window)  |  Server: " + SERVER_HOST + ":" + SERVER_PORT);        footerHint.setFont(new Font("SansSerif", Font.ITALIC, 11));
         footerHint.setForeground(PRIMARY_TEAL);
 
         closeAppButton = createStyledButton("Exit Patient Portal", PRIMARY_TEAL);
@@ -551,6 +551,18 @@ public class PatientGUI extends JFrame {
             timerLabel.setText(String.format("%02d:%02d", mins, secs));
 
             if (isRecording) {
+                if (elapsedSeconds >= MAX_RECORDING_SECONDS) {
+                    onStopRecordingClicked();
+                    statusLabel.setText("Status: Auto-saved (Max duration " + MAX_RECORDING_SECONDS + "s reached)");
+                    showPatientBanner(
+                            "Maximum recording duration (" + (MAX_RECORDING_SECONDS / 60)
+                                    + " min) reached — Session automatically stopped and saved to Hospital Server.",
+                            "WARN",
+                            false
+                    );
+                    return;
+                }
+
                 int remaining = MIN_RECORDING_SECONDS - elapsedSeconds;
                 if (remaining > 0) {
                     stopRecordingButton.setEnabled(false);

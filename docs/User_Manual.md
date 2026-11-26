@@ -20,7 +20,7 @@
 
 ## Part I: Patient Portal (`PatientGUI`)
 
-The **Patient Portal** (styled in **Teal / Sky-Blue**) allows patients to log daily epilepsy triggers and stream live ECG and motion telemetry to the hospital server.
+The **Patient Portal** allows patients to log daily epilepsy triggers and stream live ECG and motion telemetry to the hospital server.
 
 ### 1.1 Patient Authentication
 1. Launch `PatientGUI`.
@@ -35,7 +35,7 @@ In **Section 1 (Daily Symptom Diary)**:
 2. **Sleep Duration (hours):** Select hours slept during the previous night (`0.0` to `16.0` h, step `0.5`).
 3. **Stress Level (1 - 5):** Adjust the slider from `1` (very low) to `5` (severe stress).
 4. **Notes / Triggers:** Enter optional free-text observations (e.g., missed medication, flashing lights, fatigue).
-5. Click **Send Symptoms to Hospital**. A sky-blue confirmation banner appears at the top of the window confirming storage under a unique journal code (`JRN_PATIENT_XX_NNN`).
+5. Click **Send Symptoms to Hospital**. A confirmation banner appears at the top of the window confirming storage under a unique journal code (`JRN_PATIENT_XX_NNN`).
 
 ### 1.3 Recording Live Biosignal Telemetry
 In **Section 2 (Live Biosignal Telemetry & Auto-Emergency Detection)**:
@@ -50,7 +50,9 @@ In **Section 2 (Live Biosignal Telemetry & Auto-Emergency Detection)**:
 3. **Automatic Emergency Dispatch:**
     * Every 1 second, the client evaluates the trailing 10-second window. If both ictal tachycardia ($\text{HR} > 110\text{ BPM}$) and convulsive motor activity ($\sigma_{\text{SVM}} > 0.35\,g$) occur simultaneously, an `EMERGENCY` alert is automatically dispatched to `HospitalServer` and a red alert banner appears.
 4. **Stop & Save Session:** Once the stop button unlocks (`Stop & Save Session`), click it to record the session end timestamp and return to idle state.
-
+5. **Automatic Maximum Duration Limit (5 Minutes / 300 Seconds):** To prevent unintended continuous streaming, Bluetooth battery drain, and excessive database growth if a patient forgets to stop a session, recording automatically terminates and saves all acquired biosignal data to the Hospital Server once the 5-minute threshold (`05:00`) is reached, displaying a confirmation banner on the portal.
+6. **Cancel False Alarm (I'm OK):** Remains inactive during normal monitoring and lights up in amber whenever an automatic seizure alert is triggered. If the patient is conscious and the alert was caused by vigorous non-epileptic movement (e.g., agitation or exercise), clicking this button opens a confirmation prompt; once confirmed, it resets the patient alert state, applies a 10-second cooldown, and automatically attaches a timestamped `[PATIENT SELF-REPORT]` clinical note to the active session.
+    * **Note on Session Control:** Cancelling a false alarm does **not** stop the ongoing recording—telemetry streaming continues normally so any subsequent event can still be detected. To end the current session, switch acquisition modes, or start a new recording, the user must still click **Stop & Save Session** first.
 > *[Insert Screenshot 2: PatientGUI Active Recording & Live Waveforms]*
 
 ### 1.4 Exiting the Portal
