@@ -26,7 +26,7 @@ All runtime parameters are loaded at startup by `server.ConfigLoader` from `conf
 
 | Key | Default Value | Description |
 | :--- | :--- | :--- |
-| `server.host` | `127.0.0.1` | IPv4 address or hostname used by `PatientGUI` and `DoctorGUI` to reach `HospitalServer`. |
+| `server.host` | `127.0.0.1` | IPv4 address or hostname used by `PatientLogic` and `DoctorLogic` to reach `HospitalServer`. |
 | `server.port` | `9000` | TCP listening port bound by `HospitalServer`. |
 | `db.path` | `hospital.db` | File path for the SQLite relational database. |
 | `bitalino.port` | `auto` | Bluetooth serial port identifier (e.g., `/dev/cu.BITalino-XX-XX` on macOS, `COM5` on Windows, or `auto` for automatic discovery). |

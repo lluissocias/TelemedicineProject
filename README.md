@@ -4,8 +4,8 @@
 
 ### Core Applications
 1. **`HospitalServer` (`server.HospitalServer`)**: Multi-threaded TCP/IP server managing concurrent patient/physician connections, SQLite persistence (`hospital.db` in WAL mode), emergency dispatch queuing, and an authenticated administrator console (`SHA-256`).
-2. **`PatientGUI` (`ui.PatientGUI`)**: Patient portal featuring numeric ID authentication, daily symptom logging (`JRN_PATIENT_XX_NNN`), live ECG & Accelerometer Signal Vector Magnitude ($\text{SVM}$) visualization, simulated normal/seizure signal generators, real BITalino Bluetooth streaming, automatic emergency dispatch, and a confirmed **Cancel False Alarm (I'm OK)** control that logs a `[PATIENT SELF-REPORT]` clinical annotation if an alert was triggered by sudden non-ictal movement.
-3. **`DoctorGUI` (`ui.DoctorGUI`)**: Clinical dashboard enabling physicians to inspect patient diaries, review recorded telemetry sessions, zoom/pan/measure biosignal waveforms (including a dedicated Full-Screen Viewer), receive live emergency dispatch banners, append timestamped clinical annotations, and export official `.pdf` clinical reports.
+2. **`PatientLogic` (`logic`)**: Patient portal featuring numeric ID authentication, daily symptom logging (`JRN_PATIENT_XX_NNN`), live ECG & Accelerometer Signal Vector Magnitude ($\text{SVM}$) visualization, simulated normal/seizure signal generators, real BITalino Bluetooth streaming, automatic emergency dispatch, and a confirmed **Cancel False Alarm (I'm OK)** control that logs a `[PATIENT SELF-REPORT]` clinical annotation if an alert was triggered by sudden non-ictal movement.
+3. **`DoctorLogic` (`logic`)**: Clinical dashboard enabling physicians to inspect patient diaries, review recorded telemetry sessions, zoom/pan/measure biosignal waveforms (including a dedicated Full-Screen Viewer), receive live emergency dispatch banners, append timestamped clinical annotations, and export official `.pdf` clinical reports.
 
 ---
 

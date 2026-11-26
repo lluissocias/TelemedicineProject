@@ -12,18 +12,18 @@
 ---
 
 ## Table of Contents
-1. [Part I: Patient Portal (`PatientGUI`)](#part-i-patient-portal-patientgui)
-2. [Part II: Doctor Clinical Dashboard (`DoctorGUI`)](#part-ii-doctor-clinical-dashboard-doctorgui)
+1. [Part I: Patient Portal (`PatientLogic`)](#part-i-patient-portal-patientgui)
+2. [Part II: Doctor Clinical Dashboard (`DoctorLogic`)](#part-ii-doctor-clinical-dashboard-doctorgui)
 3. [Part III: Troubleshooting Common User Issues](#part-iii-troubleshooting-common-user-issues)
 
 ---
 
-## Part I: Patient Portal (`PatientGUI`)
+## Part I: Patient Portal (`PatientLogic`)
 
 The **Patient Portal** allows patients to log daily epilepsy triggers and stream live ECG and motion telemetry to the hospital server.
 
 ### 1.1 Patient Authentication
-1. Launch `PatientGUI`.
+1. Launch `PatientLogic`.
 2. On the **Patient Authentication** screen, enter your assigned numeric **Patient ID** (e.g., `1` or `01` for `PATIENT_01`, `2` or `02` for `PATIENT_02`).
 3. Click **Access Portal** (or press `Enter`). Non-numeric inputs are automatically rejected.
 
@@ -60,12 +60,12 @@ Click **Exit Patient Portal** in the bottom-right corner. If a recording is acti
 
 ---
 
-## Part II: Doctor Clinical Dashboard (`DoctorGUI`)
+## Part II: Doctor Clinical Dashboard (`DoctorLogic`)
 
 The **Doctor Clinical Dashboard** (styled in **Deep Navy & Royal Blue**) provides clinicians with remote access to patient records, interactive waveform analysis, live emergency alerts, clinical annotations, and PDF report generation.
 
 ### 2.1 Loading Patient Records
-1. Launch `DoctorGUI`.
+1. Launch `DoctorLogic`.
 2. Enter the patient's numeric ID (e.g., `01`) in the **Patient ID (Number)** field and click **Load Patient Records**.
 3. Two tables populate automatically:
     * **Patient Daily Symptoms & Clinical Journal:** Displays date, aura presence (highlighted in red if `YES`), sleep hours, stress level, and notes.
