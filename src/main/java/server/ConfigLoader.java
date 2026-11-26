@@ -17,8 +17,26 @@ public class ConfigLoader {
         try (InputStream input = new FileInputStream(CONFIG_FILE)) {
             properties.load(input);
             System.out.println("[CONFIG] Loaded configuration from " + CONFIG_FILE);
+            if (getAdminPasswordHash().isEmpty()) {
+                System.err.println("[CONFIG WARNING] 'admin.password.hash' is empty in " + CONFIG_FILE
+                        + ". Admin shutdown will be unavailable until configured.");
+            }
         } catch (Exception e) {
             System.err.println("[CONFIG WARNING] Could not read " + CONFIG_FILE + ", using fallback defaults.");
+        }
+    }
+
+    private static int getIntProperty(String key, int defaultValue) {
+        String raw = properties.getProperty(key);
+        if (raw == null || raw.trim().isEmpty()) {
+            return defaultValue;
+        }
+        try {
+            return Integer.parseInt(raw.trim());
+        } catch (NumberFormatException e) {
+            System.err.println("[CONFIG WARNING] Invalid integer for '" + key + "' (" + raw
+                    + "), using default: " + defaultValue);
+            return defaultValue;
         }
     }
 
@@ -27,7 +45,7 @@ public class ConfigLoader {
     }
 
     public static int getServerPort() {
-        return Integer.parseInt(properties.getProperty("server.port", "9000").trim());
+        return getIntProperty("server.port", 9000);
     }
 
     public static String getDbPath() {
@@ -39,7 +57,7 @@ public class ConfigLoader {
     }
 
     public static int getBitalinoSamplingHz() {
-        return Integer.parseInt(properties.getProperty("bitalino.sampling.hz", "100").trim());
+        return getIntProperty("bitalino.sampling.hz", 100);
     }
 
     public static String getAdminPasswordHash() {
