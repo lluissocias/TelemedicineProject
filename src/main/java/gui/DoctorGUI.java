@@ -1,4 +1,3 @@
-
 package gui;
 
 import logic.DoctorLogic;
@@ -14,6 +13,7 @@ import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 public class DoctorGUI extends JFrame {
 
@@ -55,6 +55,7 @@ public class DoctorGUI extends JFrame {
     private JButton acknowledgeAlertButton;
 
     private boolean hasActiveEmergency = false;
+    private final AtomicBoolean pollingInProgress = new AtomicBoolean(false);
     private Timer emergencyPollingTimer;
 
     private DefaultTableModel journalTableModel;
@@ -363,12 +364,9 @@ public class DoctorGUI extends JFrame {
     // -------------------- CARGA DE PACIENTES --------------------
 
     private void loadPatientData(boolean showNotice) {
-
-        String patientId;
-
+        final String patientId;
         try {
-            patientId = logic.validatePatientId(
-                    patientIdField.getText());
+            patientId = logic.validatePatientId(patientIdField.getText());
         } catch (IllegalArgumentException ex) {
             showNotice("INVALID PATIENT ID", ex.getMessage(), true);
             return;
@@ -376,159 +374,126 @@ public class DoctorGUI extends JFrame {
 
         journalTableModel.setRowCount(0);
         sessionsTableModel.setRowCount(0);
-
         chartPanel.clearData();
         resetRiskBanner();
-
         exportReportButton.setEnabled(false);
-
         lastAnalyzedSessionId = null;
         lastAnalyzedPatientId = null;
         lastReportText = "";
+        statusLabel.setText("Loading " + patientId + "...");
 
-        try {
-            DoctorLogic.PatientData data =
-                    logic.loadPatientData(patientId);
-
-            for (String[] row : data.journals) {
-                journalTableModel.addRow(row);
+        new SwingWorker<DoctorLogic.PatientData, Void>() {
+            @Override
+            protected DoctorLogic.PatientData doInBackground() throws Exception {
+                return logic.loadPatientData(patientId);
             }
 
-            for (String[] row : data.sessions) {
-                sessionsTableModel.addRow(row);
-            }
+            @Override
+            protected void done() {
+                try {
+                    DoctorLogic.PatientData data = get();
+                    for (String[] row : data.journals) {
+                        journalTableModel.addRow(row);
+                    }
+                    for (String[] row : data.sessions) {
+                        sessionsTableModel.addRow(row);
+                    }
 
-            int journalCount = data.journals.size();
-            int sessionCount = data.sessions.size();
+                    int journalCount = data.journals.size();
+                    int sessionCount = data.sessions.size();
 
-            if (journalCount == 0 && sessionCount == 0) {
-                statusLabel.setText("Patient not found: " + patientId);
-
-                reportTextArea.setText(
-                        "Patient ID '" + patientId
-                                + "' does not exist in the hospital database.");
-
-                if (showNotice) {
-                    showNotice(
-                            "PATIENT RECORD NOT FOUND",
-                            "No journals or telemetry sessions were found.",
-                            true);
-                }
-            } else {
-                statusLabel.setText(
-                        "Loaded " + journalCount + " journals, "
-                                + sessionCount + " sessions for " + patientId);
-
-                reportTextArea.setText(
-                        "Data loaded for " + patientId
-                                + ". Select a session to analyze.");
-
-                if (showNotice) {
-                    showNotice(
-                            "PATIENT RECORDS LOADED",
-                            "Retrieved " + journalCount
-                                    + " journals and " + sessionCount + " sessions.",
-                            false);
+                    if (journalCount == 0 && sessionCount == 0) {
+                        statusLabel.setText("Patient not found: " + patientId);
+                        reportTextArea.setText("Patient ID '" + patientId + "' does not exist in the hospital database.");
+                        if (showNotice) {
+                            showNotice("PATIENT RECORD NOT FOUND", "No journals or telemetry sessions were found.", true);
+                        }
+                    } else {
+                        statusLabel.setText("Loaded " + journalCount + " journals, " + sessionCount + " sessions for " + patientId);
+                        reportTextArea.setText("Data loaded for " + patientId + ". Select a session to analyze.");
+                        if (showNotice) {
+                            showNotice("PATIENT RECORDS LOADED",
+                                    "Retrieved " + journalCount + " journals and " + sessionCount + " sessions.", false);
+                        }
+                    }
+                } catch (Exception ex) {
+                    statusLabel.setText("Connection error");
+                    if (showNotice) {
+                        Throwable cause = (ex.getCause() != null) ? ex.getCause() : ex;
+                        showNotice("SERVER CONNECTION ERROR", "Unable to retrieve patient records: " + cause.getMessage(), true);
+                    }
                 }
             }
-
-        } catch (Exception ex) {
-            if (showNotice) {
-                showNotice(
-                        "SERVER CONNECTION ERROR",
-                        "Unable to retrieve patient records: "
-                                + ex.getMessage(),
-                        true);
-            }
-        }
+        }.execute();
     }
 
     // -------------------- ANÁLISIS DE SESIONES --------------------
 
     private void analyzeSelectedSession() {
-
         int selectedRow = sessionsTable.getSelectedRow();
-
         if (selectedRow == -1) {
-            showNotice(
-                    "NO SESSION SELECTED",
-                    "Select a telemetry session before analyzing.",
-                    true);
+            showNotice("NO SESSION SELECTED", "Select a telemetry session before analyzing.", true);
             return;
         }
 
-        String patientId;
-
+        final String patientId;
         try {
-            patientId = logic.validatePatientId(
-                    patientIdField.getText());
+            patientId = logic.validatePatientId(patientIdField.getText());
         } catch (IllegalArgumentException ex) {
             showNotice("INVALID PATIENT ID", ex.getMessage(), true);
             return;
         }
 
-        String sessionId = (String)
-                sessionsTableModel.getValueAt(selectedRow, 0);
+        final String sessionId = (String) sessionsTableModel.getValueAt(selectedRow, 0);
+        analyzeSessionButton.setEnabled(false);
+        statusLabel.setText("Analyzing " + sessionId + "...");
 
-        try {
-            DoctorLogic.SessionAnalysis analysis =
-                    logic.analyzeSession(patientId, sessionId);
-
-            if (analysis == null) {
-                chartPanel.clearData();
-                resetRiskBanner();
-
-                exportReportButton.setEnabled(false);
-                lastAnalyzedSessionId = null;
-                lastAnalyzedPatientId = null;
-
-                reportTextArea.setText(
-                        "Session ID: " + sessionId
-                                + "\nNo biosignal records found.");
-
-                return;
+        new SwingWorker<DoctorLogic.SessionAnalysis, Void>() {
+            @Override
+            protected DoctorLogic.SessionAnalysis doInBackground() throws Exception {
+                return logic.analyzeSession(patientId, sessionId);
             }
 
-            lastReportText = analysis.getReportText();
+            @Override
+            protected void done() {
+                analyzeSessionButton.setEnabled(true);
+                try {
+                    DoctorLogic.SessionAnalysis analysis = get();
+                    if (analysis == null) {
+                        chartPanel.clearData();
+                        resetRiskBanner();
+                        exportReportButton.setEnabled(false);
+                        lastAnalyzedSessionId = null;
+                        lastAnalyzedPatientId = null;
+                        reportTextArea.setText("Session ID: " + sessionId + "\nNo biosignal records found.");
+                        return;
+                    }
 
-            reportTextArea.setText(lastReportText);
+                    lastReportText = analysis.getReportText();
+                    reportTextArea.setText(lastReportText);
+                    chartPanel.setSessionContext(patientId, sessionId, analysis.samples);
+                    updateRiskBanner(analysis.report.riskLevel);
+                    lastAnalyzedSessionId = sessionId;
+                    lastAnalyzedPatientId = patientId;
+                    exportReportButton.setEnabled(true);
+                    statusLabel.setText("Analyzed " + sessionId);
 
-            chartPanel.setSessionContext(
-                    patientId, sessionId, analysis.samples);
-
-            updateRiskBanner(analysis.report.riskLevel);
-
-            lastAnalyzedSessionId = sessionId;
-            lastAnalyzedPatientId = patientId;
-
-            exportReportButton.setEnabled(true);
-
-            showNotice(
-                    "SESSION ANALYSIS COMPLETE",
-                    String.format(
-                            Locale.US,
-                            "Classification: %s | Estimated HR: %.1f BPM "
-                                    + "| Movement StdDev: %.3f g",
-                            analysis.report.riskLevel,
-                            analysis.report.estimatedBpm,
-                            analysis.report.stdDevSvm),
-                    "HIGH".equalsIgnoreCase(
-                            analysis.report.riskLevel));
-
-        } catch (Exception ex) {
-            showNotice(
-                    "SESSION ANALYSIS ERROR",
-                    "Unable to analyze session: " + ex.getMessage(),
-                    true);
-        }
+                    showNotice("SESSION ANALYSIS COMPLETE",
+                            String.format(Locale.US, "Classification: %s | Estimated HR: %.1f BPM | Movement StdDev: %.3f g",
+                                    analysis.report.riskLevel, analysis.report.estimatedBpm, analysis.report.stdDevSvm),
+                            "HIGH".equalsIgnoreCase(analysis.report.riskLevel));
+                } catch (Exception ex) {
+                    Throwable cause = (ex.getCause() != null) ? ex.getCause() : ex;
+                    showNotice("SESSION ANALYSIS ERROR", "Unable to analyze session: " + cause.getMessage(), true);
+                }
+            }
+        }.execute();
     }
 
     // -------------------- ANOTACIONES CLÍNICAS --------------------
 
     private void onAddClinicalAnnotationClicked() {
-
         int selectedRow = sessionsTable.getSelectedRow();
-
         if (selectedRow == -1) {
             showNotice(
                     "NO SESSION SELECTED",
@@ -537,18 +502,15 @@ public class DoctorGUI extends JFrame {
             return;
         }
 
-        String patientId;
-
+        final String patientId;
         try {
-            patientId = logic.validatePatientId(
-                    patientIdField.getText());
+            patientId = logic.validatePatientId(patientIdField.getText());
         } catch (IllegalArgumentException ex) {
             showNotice("INVALID PATIENT ID", ex.getMessage(), true);
             return;
         }
 
-        String sessionId = (String)
-                sessionsTableModel.getValueAt(selectedRow, 0);
+        final String sessionId = (String) sessionsTableModel.getValueAt(selectedRow, 0);
 
         JTextField noteInput = new JTextField(28);
 
@@ -557,7 +519,6 @@ public class DoctorGUI extends JFrame {
                 new JLabel("Clinical Observation for "
                         + patientId + " (" + sessionId + "):"),
                 BorderLayout.NORTH);
-
         inputPanel.add(noteInput, BorderLayout.CENTER);
 
         int option = JOptionPane.showConfirmDialog(
@@ -571,32 +532,33 @@ public class DoctorGUI extends JFrame {
             return;
         }
 
-        String comment = noteInput.getText().trim();
-
+        final String comment = noteInput.getText().trim();
         if (comment.isEmpty()) {
             return;
         }
 
-        try {
-            logic.addClinicalAnnotation(
-                    patientId, sessionId, comment);
+        addAnnotationButton.setEnabled(false);
+        new SwingWorker<Void, Void>() {
+            @Override
+            protected Void doInBackground() throws Exception {
+                logic.addClinicalAnnotation(patientId, sessionId, comment);
+                return null;
+            }
 
-            statusLabel.setText(
-                    "Clinical annotation saved for " + sessionId);
-
-            showNotice(
-                    "CLINICAL ANNOTATION SAVED",
-                    "The observation was recorded successfully.",
-                    false);
-
-            analyzeSelectedSession();
-
-        } catch (Exception ex) {
-            showNotice(
-                    "ANNOTATION NOT SAVED",
-                    "Unable to save annotation: " + ex.getMessage(),
-                    true);
-        }
+            @Override
+            protected void done() {
+                addAnnotationButton.setEnabled(true);
+                try {
+                    get();
+                    statusLabel.setText("Clinical annotation saved for " + sessionId);
+                    showNotice("CLINICAL ANNOTATION SAVED", "The observation was recorded successfully.", false);
+                    analyzeSelectedSession();
+                } catch (Exception ex) {
+                    Throwable cause = (ex.getCause() != null) ? ex.getCause() : ex;
+                    showNotice("ANNOTATION NOT SAVED", "Unable to save annotation: " + cause.getMessage(), true);
+                }
+            }
+        }.execute();
     }
 
     // -------------------- EXPORTACIÓN PDF --------------------
@@ -666,53 +628,50 @@ public class DoctorGUI extends JFrame {
     }
 
     private void checkIncomingEmergencies() {
-
-        if (hasActiveEmergency) {
+        if (hasActiveEmergency || !pollingInProgress.compareAndSet(false, true)) {
             return;
         }
 
-        try {
-            DoctorLogic.EmergencyAlert alert =
-                    logic.pollEmergency();
-
-            if (alert == null) {
-                return;
+        new SwingWorker<DoctorLogic.EmergencyAlert, Void>() {
+            @Override
+            protected DoctorLogic.EmergencyAlert doInBackground() throws Exception {
+                return logic.pollEmergency();
             }
 
-            hasActiveEmergency = true;
+            @Override
+            protected void done() {
+                try {
+                    DoctorLogic.EmergencyAlert alert = get();
+                    if (alert == null) {
+                        return;
+                    }
+                    hasActiveEmergency = true;
+                    Toolkit.getDefaultToolkit().beep();
 
-            Toolkit.getDefaultToolkit().beep();
+                    if (alert.patientId.startsWith("PATIENT_")) {
+                        patientIdField.setText(alert.patientId.substring("PATIENT_".length()));
+                    }
 
-            if (alert.patientId.startsWith("PATIENT_")) {
-                patientIdField.setText(
-                        alert.patientId.substring("PATIENT_".length()));
+                    emergencyDispatchCard.setBackground(RISK_HIGH_BG);
+                    emergencyDispatchCard.setBorder(new LineBorder(RISK_HIGH_FG, 2, true));
+                    emergencyHeadlineLabel.setForeground(RISK_HIGH_FG);
+                    emergencyHeadlineLabel.setText(
+                            "CRITICAL SEIZURE DISPATCH | Patient: " + alert.patientId + " | Time: " + alert.alertTime);
+                    emergencyDetailsLabel.setText(String.format(
+                            Locale.US,
+                            "Session: %s | Heart Rate: %.1f BPM | Movement StdDev: %.3f g — Immediate clinical review required!",
+                            alert.sessionId, alert.bpm, alert.svm));
+                    acknowledgeAlertButton.setVisible(true);
+
+                    loadPatientData(false);
+                    updateRiskBanner("HIGH");
+                } catch (Exception ignored) {
+                    // Servidor no disponible aún: seguimos monitorizando sin congelar la GUI
+                } finally {
+                    pollingInProgress.set(false);
+                }
             }
-
-            emergencyDispatchCard.setBackground(RISK_HIGH_BG);
-            emergencyDispatchCard.setBorder(
-                    new LineBorder(RISK_HIGH_FG, 2, true));
-
-            emergencyHeadlineLabel.setForeground(RISK_HIGH_FG);
-
-            emergencyHeadlineLabel.setText(
-                    "CRITICAL SEIZURE DISPATCH | Patient: "
-                            + alert.patientId + " | Time: " + alert.alertTime);
-
-            emergencyDetailsLabel.setText(String.format(
-                    Locale.US,
-                    "Session: %s | Heart Rate: %.1f BPM "
-                            + "| Movement StdDev: %.3f g "
-                            + "— Immediate clinical review required!",
-                    alert.sessionId, alert.bpm, alert.svm));
-
-            acknowledgeAlertButton.setVisible(true);
-
-            loadPatientData(false);
-            updateRiskBanner("HIGH");
-
-        } catch (Exception ignored) {
-            // Se conserva la monitorización aunque falle una consulta.
-        }
+        }.execute();
     }
 
     private void clearEmergencyBanner() {
