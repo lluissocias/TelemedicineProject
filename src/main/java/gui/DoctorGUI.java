@@ -1,6 +1,7 @@
 
-package logic;
+package gui;
 
+import logic.DoctorLogic;
 import processing.SignalProcessor;
 
 import javax.swing.*;

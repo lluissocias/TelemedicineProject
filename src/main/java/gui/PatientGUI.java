@@ -1,6 +1,7 @@
 
-package logic;
+package gui;
 
+import logic.PatientLogic;
 import processing.SignalProcessor;
 import server.ConfigLoader;
 
@@ -80,8 +81,13 @@ public class PatientGUI extends JFrame {
 
         logic = new PatientLogic(this);
 
-        setDefaultCloseOperation(JFrame.EXIT_ON_CLOSE);
-
+        setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
+        addWindowListener(new java.awt.event.WindowAdapter() {
+            @Override
+            public void windowClosing(java.awt.event.WindowEvent e) {
+                handleCloseApp();
+            }
+        });
         mainContainer.add(buildLoginScreen(), CARD_LOGIN);
         mainContainer.add(buildPortalScreen(), CARD_PORTAL);
 
@@ -895,40 +901,29 @@ public class PatientGUI extends JFrame {
     }
 
     private void handleCloseApp() {
-
         if (logic.isRecording()) {
-
-            if (logic.getElapsedSeconds() <
-                    logic.getMinRecordingSeconds()) {
-
+            if (logic.getElapsedSeconds() < logic.getMinRecordingSeconds()) {
                 showPatientBanner(
                         "Please wait at least 11s so the 10s seizure detection window can complete.",
-                        "WARN",
-                        true
-                );
-
+                        "WARN", true);
                 return;
             }
-
             int confirm = JOptionPane.showConfirmDialog(
                     this,
                     "Stop recording, save session data, and exit the Patient Portal?",
                     "NeuroMonitor - Exit Patient Portal",
                     JOptionPane.YES_NO_OPTION,
-                    JOptionPane.PLAIN_MESSAGE
-            );
-
+                    JOptionPane.PLAIN_MESSAGE);
             if (confirm != JOptionPane.YES_OPTION) {
                 return;
             }
         }
 
         recordingTimer.stop();
-
-        logic.logout();
-
-        dispose();
-        System.exit(0);
+        logic.logoutAsync(() -> {
+            dispose();
+            System.exit(0);
+        });
     }
 
     // ---------------- LOGIC CALLBACKS ----------------
@@ -1117,18 +1112,14 @@ public class PatientGUI extends JFrame {
     }
 
     public void onBitalinoNotFound() {
-
         runOnEDT(() -> {
-
+            recordingTimer.stop();
+            setControlsEnabledDuringRecording(true);
+            statusLabel.setText("Status: Idle — BITalino not found");
+            statusLabel.setForeground(WARN_AMBER);
             showPatientBanner(
                     "No paired BITalino Bluetooth device found. Pair device or select Simulated Mode.",
-                    "WARN",
-                    false
-            );
-
-            if (logic.isRecording()) {
-                logic.stopRecording();
-            }
+                    "WARN", false);
         });
     }
 
