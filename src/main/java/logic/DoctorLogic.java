@@ -17,6 +17,11 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 
+import java.io.IOException;
+import java.io.OutputStreamWriter;
+import java.net.InetSocketAddress;
+import java.nio.charset.StandardCharsets;
+
 public class DoctorLogic {
 
     private static final String SERVER_HOST = ConfigLoader.getServerHost();
@@ -88,35 +93,40 @@ public class DoctorLogic {
 
     // -------------------- COMUNICACIÓN TCP --------------------
 
-    private List<String> sendNetworkQuery(String command, String endMarker)
-            throws Exception {
-
+    private List<String> sendNetworkQuery(String command, String endMarker) throws Exception {
         List<String> lines = new ArrayList<>();
 
-        try (Socket socket = new Socket(SERVER_HOST, SERVER_PORT);
-             PrintWriter out = new PrintWriter(socket.getOutputStream(), true);
-             BufferedReader in = new BufferedReader(
-                     new InputStreamReader(socket.getInputStream()))) {
+        try (Socket socket = new Socket()) {
+            socket.connect(new InetSocketAddress(SERVER_HOST, SERVER_PORT), 3000);
+            socket.setSoTimeout(5000);
 
-            out.println(command);
-            out.flush();
+            try (PrintWriter out = new PrintWriter(
+                    new OutputStreamWriter(socket.getOutputStream(), StandardCharsets.UTF_8), true);
+                 BufferedReader in = new BufferedReader(
+                         new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
 
-            if (endMarker == null) {
-                String reply = in.readLine();
-                if (reply != null) {
-                    lines.add(reply);
-                }
-            } else {
-                String line;
-                while ((line = in.readLine()) != null) {
-                    if (endMarker.equals(line)) {
-                        break;
+                out.println(command);
+
+                if (endMarker == null) {
+                    String reply = in.readLine();
+                    if (reply == null) {
+                        throw new IOException("Server closed connection without reply.");
                     }
-                    lines.add(line);
+                    lines.add(reply);
+                } else {
+                    String line;
+                    while ((line = in.readLine()) != null) {
+                        if (endMarker.equals(line)) {
+                            break;
+                        }
+                        if (line.startsWith("ERR_")) {
+                            throw new IOException("Server protocol error: " + line);
+                        }
+                        lines.add(line);
+                    }
                 }
             }
         }
-
         return lines;
     }
 
@@ -200,24 +210,20 @@ public class DoctorLogic {
 
     // -------------------- ANOTACIONES CLÍNICAS --------------------
 
-    public void addClinicalAnnotation(String patientId, String sessionId,
-                                      String comment) throws Exception {
-
+    public void addClinicalAnnotation(String patientId, String sessionId, String comment) throws Exception {
         if (comment == null || comment.trim().isEmpty()) {
-            throw new IllegalArgumentException(
-                    "La anotación clínica no puede estar vacía.");
+            throw new IllegalArgumentException("La anotación clínica no puede estar vacía.");
         }
 
         String noteTime = LocalDateTime.now().format(DATE_FORMATTER);
-        String safeComment = comment.trim().replace(";", ",");
+        String safeComment = comment.trim().replace(";", ",").replaceAll("[\\r\\n]+", " ");
 
-        String message = "ADD_CLINICAL_NOTE;"
-                + patientId + ";"
-                + sessionId + ";"
-                + noteTime + ";"
-                + safeComment;
+        String message = "ADD_CLINICAL_NOTE;" + patientId + ";" + sessionId + ";" + noteTime + ";" + safeComment;
+        List<String> reply = sendNetworkQuery(message, null);
 
-        sendNetworkQuery(message, null);
+        if (reply.isEmpty() || !reply.get(0).startsWith("ACK_CLINICAL_NOTE")) {
+            throw new IOException("Server rejected clinical annotation: " + reply);
+        }
     }
 
     // -------------------- ANÁLISIS DE SESIONES --------------------
