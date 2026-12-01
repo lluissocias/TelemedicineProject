@@ -1,4 +1,3 @@
-
 package gui;
 
 import logic.PatientLogic;
@@ -9,8 +8,10 @@ import javax.swing.*;
 import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
 import java.awt.*;
+import java.awt.event.WindowAdapter;
+import java.awt.event.WindowEvent;
 
-public class    PatientGUI extends JFrame {
+public class PatientGUI extends JFrame {
 
     // ---------------- COLORS ----------------
 
@@ -36,9 +37,11 @@ public class    PatientGUI extends JFrame {
     private static final String CARD_LOGIN = "LOGIN";
     private static final String CARD_PORTAL = "PORTAL";
 
-    // ---------------- LOGIC ----------------
+    // ---------------- LOGIC & STATE ----------------
 
     private final PatientLogic logic;
+    private boolean isLoggedIn = false;
+    private boolean isClosing = false;
 
     // ---------------- LOGIN COMPONENTS ----------------
 
@@ -64,6 +67,8 @@ public class    PatientGUI extends JFrame {
     private JButton startRecordingButton;
     private JButton stopRecordingButton;
     private JButton cancelFalseAlarmButton;
+    private JButton switchPatientButton;
+    private JButton closeAppButton;
 
     private JLabel statusLabel;
     private JLabel timerLabel;
@@ -82,12 +87,13 @@ public class    PatientGUI extends JFrame {
         logic = new PatientLogic(this);
 
         setDefaultCloseOperation(JFrame.DO_NOTHING_ON_CLOSE);
-        addWindowListener(new java.awt.event.WindowAdapter() {
+        addWindowListener(new WindowAdapter() {
             @Override
-            public void windowClosing(java.awt.event.WindowEvent e) {
+            public void windowClosing(WindowEvent e) {
                 handleCloseApp();
             }
         });
+
         mainContainer.add(buildLoginScreen(), CARD_LOGIN);
         mainContainer.add(buildPortalScreen(), CARD_PORTAL);
 
@@ -288,10 +294,7 @@ public class    PatientGUI extends JFrame {
 
         JButton cancelBtn = createStyledButton("Cancel", NEUTRAL_GRAY);
 
-        cancelBtn.addActionListener(e -> {
-            dispose();
-            System.exit(0);
-        });
+        cancelBtn.addActionListener(e -> handleCloseApp());
 
         JButton okBtn = createStyledButton(
                 "Access Portal",
@@ -334,6 +337,9 @@ public class    PatientGUI extends JFrame {
 
             return;
         }
+
+        isLoggedIn = true;
+        loginFeedbackLabel.setText(" ");
 
         String patientId = logic.getAssignedPatientId();
 
@@ -781,7 +787,7 @@ public class    PatientGUI extends JFrame {
 
         // Footer
 
-        JPanel footerPanel = new JPanel(new BorderLayout());
+        JPanel footerPanel = new JPanel(new BorderLayout(8, 0));
 
         footerPanel.setOpaque(false);
 
@@ -790,8 +796,7 @@ public class    PatientGUI extends JFrame {
         );
 
         JLabel footerHint = new JLabel(
-                "Session Limits: Min 11s / Max 5m (10s Alert Window) " +
-                        " |  Server: " +
+                "Limits: 11s–5m | Server: " +
                         ConfigLoader.getServerHost() + ":" +
                         ConfigLoader.getServerPort()
         );
@@ -802,7 +807,28 @@ public class    PatientGUI extends JFrame {
 
         footerHint.setForeground(PRIMARY_TEAL);
 
-        JButton closeAppButton = createStyledButton(
+        switchPatientButton = createStyledButton(
+                "Switch Patient",
+                ACCENT_SKY
+        );
+
+        switchPatientButton.setFont(
+                new Font("SansSerif", Font.BOLD, 12)
+        );
+
+        switchPatientButton.setBorder(
+                new EmptyBorder(6, 12, 6, 12)
+        );
+
+        switchPatientButton.setToolTipText(
+                "Switch patient profile while keeping the BITalino Bluetooth link open"
+        );
+
+        switchPatientButton.addActionListener(e ->
+                handleSwitchPatient()
+        );
+
+        closeAppButton = createStyledButton(
                 "Exit Patient Portal",
                 PRIMARY_TEAL
         );
@@ -819,8 +845,15 @@ public class    PatientGUI extends JFrame {
                 handleCloseApp()
         );
 
+        JPanel footerButtons = new JPanel(
+                new FlowLayout(FlowLayout.RIGHT, 8, 0)
+        );
+        footerButtons.setOpaque(false);
+        footerButtons.add(switchPatientButton);
+        footerButtons.add(closeAppButton);
+
         footerPanel.add(footerHint, BorderLayout.WEST);
-        footerPanel.add(closeAppButton, BorderLayout.EAST);
+        footerPanel.add(footerButtons, BorderLayout.EAST);
 
         // Assemble content
 
@@ -845,7 +878,7 @@ public class    PatientGUI extends JFrame {
         return rootPanel;
     }
 
-    // ---------------- RECORDING EVENTS ----------------
+    // ---------------- RECORDING & NAVIGATION EVENTS ----------------
 
     private void handleStopRecording() {
 
@@ -900,26 +933,87 @@ public class    PatientGUI extends JFrame {
         }
     }
 
-    private void handleCloseApp() {
+    private void handleSwitchPatient() {
+        if (isClosing) {
+            return;
+        }
         if (logic.isRecording()) {
-            if (logic.getElapsedSeconds() < logic.getMinRecordingSeconds()) {
-                showPatientBanner(
-                        "Please wait at least 11s so the 10s seizure detection window can complete.",
-                        "WARN", true);
-                return;
-            }
+            showPatientBanner(
+                    "Stop the current recording before switching patient.",
+                    "WARN",
+                    true
+            );
+            return;
+        }
+
+        recordingTimer.stop();
+        if (switchPatientButton != null) {
+            switchPatientButton.setEnabled(false);
+        }
+        statusLabel.setText("Status: Switching patient (keeping BITalino link ready)...");
+        statusLabel.setForeground(NEUTRAL_GRAY);
+
+        logic.switchPatientAsync(() -> {
+            isLoggedIn = false;
+            elapsedSeconds = 0;
+            timerLabel.setText("00:00");
+            liveChartPanel.clearData();
+            portalNoticeBanner.setVisible(false);
+            statusLabel.setText("Status: Idle — Ready to record");
+            statusLabel.setForeground(PRIMARY_TEAL);
+            setControlsEnabledDuringRecording(true);
+            setTitle("NeuroMonitor - Patient Telemonitoring Portal");
+            loginFeedbackLabel.setText(" ");
+            cardLayout.show(mainContainer, CARD_LOGIN);
+            loginIdInput.requestFocusInWindow();
+            loginIdInput.selectAll();
+        });
+    }
+
+    private void handleCloseApp() {
+        if (isClosing) {
+            return;
+        }
+
+        if (!isLoggedIn) {
+            isClosing = true;
+            logic.closeHardwareOnlyAsync(() -> {
+                dispose();
+                System.exit(0);
+            });
+            return;
+        }
+
+        if (logic.isRecording()) {
+            String promptMessage = (logic.getElapsedSeconds() < logic.getMinRecordingSeconds())
+                    ? "Recording is under 11s (minimum seizure analysis window). Stop recording, release BITalino, and exit anyway?"
+                    : "Stop recording, save session data, release BITalino, and exit the Patient Portal?";
+
             int confirm = JOptionPane.showConfirmDialog(
                     this,
-                    "Stop recording, save session data, and exit the Patient Portal?",
+                    promptMessage,
                     "NeuroMonitor - Exit Patient Portal",
                     JOptionPane.YES_NO_OPTION,
-                    JOptionPane.PLAIN_MESSAGE);
+                    JOptionPane.WARNING_MESSAGE);
             if (confirm != JOptionPane.YES_OPTION) {
                 return;
             }
         }
 
+        isClosing = true;
+        if (closeAppButton != null) {
+            closeAppButton.setEnabled(false);
+        }
+        if (switchPatientButton != null) {
+            switchPatientButton.setEnabled(false);
+        }
+        startRecordingButton.setEnabled(false);
+        stopRecordingButton.setEnabled(false);
+        statusLabel.setText("Status: Closing BITalino & logging out...");
+        statusLabel.setForeground(NEUTRAL_GRAY);
+
         recordingTimer.stop();
+        logic.stopRecording();
         logic.logoutAsync(() -> {
             dispose();
             System.exit(0);
@@ -1003,7 +1097,9 @@ public class    PatientGUI extends JFrame {
 
             recordingTimer.stop();
 
-            setControlsEnabledDuringRecording(true);
+            if (!isClosing) {
+                setControlsEnabledDuringRecording(true);
+            }
 
             statusLabel.setText(
                     "Status: Saved (" + sessionId + ")"
@@ -1098,7 +1194,9 @@ public class    PatientGUI extends JFrame {
 
             recordingTimer.stop();
 
-            setControlsEnabledDuringRecording(true);
+            if (!isClosing) {
+                setControlsEnabledDuringRecording(true);
+            }
 
             statusLabel.setText("Status: Acquisition error");
             statusLabel.setForeground(DANGER_RED);
@@ -1114,7 +1212,9 @@ public class    PatientGUI extends JFrame {
     public void onBitalinoNotFound() {
         runOnEDT(() -> {
             recordingTimer.stop();
-            setControlsEnabledDuringRecording(true);
+            if (!isClosing) {
+                setControlsEnabledDuringRecording(true);
+            }
             statusLabel.setText("Status: Idle — BITalino not found");
             statusLabel.setForeground(WARN_AMBER);
             showPatientBanner(
@@ -1288,6 +1388,10 @@ public class    PatientGUI extends JFrame {
         startRecordingButton.setEnabled(enabled);
 
         stopRecordingButton.setEnabled(false);
+
+        if (switchPatientButton != null) {
+            switchPatientButton.setEnabled(enabled);
+        }
 
         if (enabled) {
 

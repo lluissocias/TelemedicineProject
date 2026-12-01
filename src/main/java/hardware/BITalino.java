@@ -94,7 +94,6 @@ public class BITalino {
                         (sys != null && BITALINO_MAC_PORT.matcher(sys).matches())
                                 || descLower.contains("bitalino");
                 if (looksLikeBitalino && sys != null) {
-                    // En macOS convertir siempre tty.* -> cu.* y deduplicar
                     prioritizedPorts.add(normalizePortPath(sys));
                 }
             } else if (win) {
@@ -139,7 +138,8 @@ public class BITalino {
             }
         }
 
-        final int maxOpenCycles = 3;
+        // En macOS evitar múltiples ciclos seguidos de open/close que bloquean bluetoothd
+        final int maxOpenCycles = isMac() ? 1 : 3;
         Exception lastError = null;
 
         for (int cycle = 1; cycle <= maxOpenCycles; cycle++) {
@@ -159,9 +159,11 @@ public class BITalino {
                 }
 
                 System.out.println("[BITALINO] Enlace RFCOMM dormido tras abrir (ciclo "
-                        + cycle + "/" + maxOpenCycles + "), reiniciando puerto serie...");
+                        + cycle + "/" + maxOpenCycles + "), cerrando puerto serie...");
                 closePhysicalPortOnly();
-                Thread.sleep(isMac() ? 2500 : 1200);
+                if (cycle < maxOpenCycles) {
+                    Thread.sleep(isMac() ? 2500 : 1200);
+                }
 
             } catch (InterruptedException ie) {
                 Thread.currentThread().interrupt();
@@ -173,11 +175,13 @@ public class BITalino {
                 System.err.println("[BITALINO DEBUG] Fallo en ciclo open() " + cycle + ": "
                         + e.getClass().getSimpleName() + " - " + e.getMessage());
                 closePhysicalPortOnly();
-                try {
-                    Thread.sleep(isMac() ? 2000 : 1000);
-                } catch (InterruptedException ie) {
-                    Thread.currentThread().interrupt();
-                    break;
+                if (cycle < maxOpenCycles) {
+                    try {
+                        Thread.sleep(isMac() ? 2000 : 1000);
+                    } catch (InterruptedException ie) {
+                        Thread.currentThread().interrupt();
+                        break;
+                    }
                 }
             }
         }
@@ -196,7 +200,7 @@ public class BITalino {
         // Timeout acotado en lectura y escritura (2s) para que close() y logout nunca queden colgados
         serialPort.setComPortTimeouts(SerialPort.TIMEOUT_READ_BLOCKING, 2000, 2000);
 
-        if (!serialPort.openPort(200)) {
+        if (!serialPort.openPort(isMac() ? 1000 : 200)) {
             throw new IOException("Failed to open port: " + portPath);
         }
 
@@ -383,7 +387,7 @@ public class BITalino {
 
                 // 4. En macOS dar margen a bluetoothd para liberar el canal RFCOMM antes de System.exit(0)
                 if (isMac()) {
-                    try { Thread.sleep(800); } catch (InterruptedException ignored) {}
+                    try { Thread.sleep(1000); } catch (InterruptedException ignored) {}
                 }
             }
         } catch (Exception e) {

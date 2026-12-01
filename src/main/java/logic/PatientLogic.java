@@ -80,13 +80,13 @@ public class PatientLogic {
      * @return connected and configured {@link Socket}
      * @throws IOException if the connection fails or times out
      */
-
     private Socket openConfiguredSocket() throws IOException {
         Socket socket = new Socket();
         socket.connect(new InetSocketAddress(SERVER_HOST, SERVER_PORT), CONNECT_TIMEOUT_MS);
         socket.setSoTimeout(READ_TIMEOUT_MS);
         return socket;
     }
+
     /**
      * Sanitizes free-text input to prevent protocol delimiter collisions by
      * replacing semicolons with commas and collapsing line breaks into spaces.
@@ -94,7 +94,6 @@ public class PatientLogic {
      * @param text raw input text, possibly {@code null}
      * @return sanitized, trimmed string (never {@code null})
      */
-
     private static String sanitize(String text) {
         if (text == null) {
             return "";
@@ -103,6 +102,7 @@ public class PatientLogic {
     }
 
     // ---------------- PATIENT LOGIN ----------------
+
     /**
      * Validates a numeric patient ID and assigns it in canonical {@code PATIENT_XX} format.
      *
@@ -124,17 +124,18 @@ public class PatientLogic {
         assignedPatientId = String.format("PATIENT_%02d", num);
         return true;
     }
+
     /**
      * Returns the currently assigned canonical patient identifier.
      *
      * @return patient ID string (e.g., {@code "PATIENT_01"})
      */
-
     public String getAssignedPatientId() {
         return assignedPatientId;
     }
 
     // ---------------- DATE AND TIME ----------------
+
     /**
      * Returns the current local timestamp formatted as {@code yyyy-MM-dd HH:mm:ss}.
      *
@@ -145,6 +146,7 @@ public class PatientLogic {
     }
 
     // ---------------- SERVER COMMUNICATION ----------------
+
     /**
      * Transmits a single-line protocol message to the hospital server, waits for
      * an acknowledgement, and updates the GUI banner on symptom diary or network errors.
@@ -195,6 +197,7 @@ public class PatientLogic {
     }
 
     // ---------------- SYMPTOM DIARY ----------------
+
     /**
      * Formats and asynchronously transmits a daily symptom diary entry to the hospital server.
      *
@@ -231,6 +234,7 @@ public class PatientLogic {
     }
 
     // ---------------- RECORDING CONTROL ----------------
+
     /**
      * Indicates whether a telemetry recording session is currently active.
      *
@@ -251,6 +255,7 @@ public class PatientLogic {
     public int getMaxRecordingSeconds() {
         return MAX_RECORDING_SECONDS;
     }
+
     /**
      * Starts a new telemetry recording session on a background thread using either
      * a physical BITalino device or the built-in biosignal simulator.
@@ -258,7 +263,6 @@ public class PatientLogic {
      * @param seizureSimulation {@code true} to simulate seizure patterns (ignored if {@code useBitalino} is {@code true})
      * @param useBitalino       {@code true} to acquire from real BITalino hardware; {@code false} for simulation
      */
-
     public void startRecording(boolean seizureSimulation, boolean useBitalino) {
         if (isRecording) {
             return;
@@ -286,6 +290,7 @@ public class PatientLogic {
         }, "AcquisitionThread");
         acquisitionThread.start();
     }
+
     /**
      * Increments the elapsed session timer by one second and automatically stops
      * recording once {@link #MAX_RECORDING_SECONDS} is reached.
@@ -308,6 +313,7 @@ public class PatientLogic {
     }
 
     // ---------------- FALSE ALARM CANCELLATION ----------------
+
     /**
      * Cancels an active emergency alert as a false alarm, applies a 10-second
      * cooldown to prevent immediate re-triggering, and logs a patient self-report
@@ -341,6 +347,7 @@ public class PatientLogic {
     }
 
     // ---------------- SEIZURE DETECTION ----------------
+
     /**
      * Evaluates the current sliding window of biosignal samples and dispatches
      * an emergency alert if the seizure risk level reaches {@code HIGH}.
@@ -374,6 +381,7 @@ public class PatientLogic {
             triggerEmergencyAlert(patientId, sessionId, liveReport, out, in);
         }
     }
+
     /**
      * Sends an {@code EMERGENCY} protocol alert to the hospital server and notifies
      * the GUI on the Swing Event Dispatch Thread.
@@ -419,6 +427,7 @@ public class PatientLogic {
     }
 
     // ---------------- SIMULATED ACQUISITION ----------------
+
     /**
      * Runs a 50 Hz synthetic ECG and accelerometer acquisition loop, streaming
      * samples to the server and performing live sliding-window seizure analysis.
@@ -542,12 +551,7 @@ public class PatientLogic {
     }
 
     // ---------------- REAL BITALINO ACQUISITION ----------------
-    /**
-     * Discovers and connects to a physical BITalino board, streams live ECG (A2)
-     * and accelerometer (A5) frames to the hospital server, and performs real-time
-     * sliding-window seizure detection.
-     *
-     */
+
     private synchronized void closeActiveBitalino() {
         if (activeBitalino != null) {
             try {
@@ -576,6 +580,11 @@ public class PatientLogic {
         return BITalino.normalizePortPath(rawPort);
     }
 
+    /**
+     * Discovers and connects to a physical BITalino board, streams live ECG (A2)
+     * and accelerometer (A5) frames to the hospital server, and performs real-time
+     * sliding-window seizure detection.
+     */
     private void runRealBitalinoAcquisition(
             String patientId,
             String sessionId) {
@@ -753,13 +762,61 @@ public class PatientLogic {
         }
     }
 
-    // ---------------- APPLICATION EXIT ----------------
+    // ---------------- PATIENT SWITCH & APPLICATION EXIT ----------------
+
+    /**
+     * Logs out the current patient profile on the server while keeping the active
+     * BITalino Bluetooth link open so the next patient can record without re-pairing.
+     *
+     * @param onReady optional callback executed on the Swing EDT once logout completes
+     */
+    public void switchPatientAsync(Runnable onReady) {
+        new Thread(() -> {
+            isRecording = false;
+            Thread t = acquisitionThread;
+            if (t != null && t.isAlive()) {
+                try {
+                    t.join(6000);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            sendSingleMessageToServer("LOGOUT;" + assignedPatientId);
+            if (onReady != null) {
+                SwingUtilities.invokeLater(onReady);
+            }
+        }, "SwitchPatientThread").start();
+    }
+
+    /**
+     * Safely closes any open BITalino hardware connection when exiting from the login screen.
+     *
+     * @param onFinished optional callback executed on the Swing EDT once hardware is released
+     */
+    public void closeHardwareOnlyAsync(Runnable onFinished) {
+        new Thread(() -> {
+            isRecording = false;
+            Thread t = acquisitionThread;
+            if (t != null && t.isAlive()) {
+                try {
+                    t.join(4000);
+                } catch (InterruptedException ignored) {
+                    Thread.currentThread().interrupt();
+                }
+            }
+            closeActiveBitalino();
+            if (onFinished != null) {
+                SwingUtilities.invokeLater(onFinished);
+            }
+        }, "CloseHardwareThread").start();
+    }
+
     /**
      * Stops any ongoing acquisition, waits briefly for the acquisition thread to finish,
-     * sends a {@code LOGOUT} notification to the server, and invokes the completion callback
-     * on the Swing Event Dispatch Thread.
+     * releases BITalino hardware, sends a {@code LOGOUT} notification to the server,
+     * and invokes the completion callback on the Swing Event Dispatch Thread.
      *
-     * @param onFinished  optional callback  executed once logout completes
+     * @param onFinished optional callback executed once logout completes
      */
     public void logoutAsync(Runnable onFinished) {
         new Thread(() -> {
