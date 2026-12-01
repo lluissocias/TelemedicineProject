@@ -37,17 +37,19 @@ Relative `db.path` values are resolved against the directory where `config.prope
 | `db.path` | `hospital.db` | File path for the SQLite relational database. |
 | `bitalino.port` | `auto` | Bluetooth serial port identifier (e.g., `/dev/cu.BITalino-XX-XX` on macOS, `COM5` on Windows, or `auto` for automatic discovery). |
 | `bitalino.sampling.hz` | `100` | Hardware sampling frequency in $\text{Hz}$ for real BITalino acquisition. |
-| `admin.password.hash` | `6051fc84...` | Hexadecimal **SHA-256** digest of the administrator login password. |
+| `admin.password.hash` | `6051fc84...` | Hexadecimal **SHA-256** digest of the administrator login password (**`admin2026`**). |
 
-### 2.1 Changing the Administrator Password
-Credentials are **never** hardcoded in Java source code or stored in plaintext. To update the administrator password:
+### 2.1 Administrator Password (`admin2026`)
+> **Default Administrator Password:** `admin2026`
+
+Credentials are **never** hardcoded in Java source code or stored in plaintext. To change the default password (`admin2026`):
 
 1. Compute the lowercase SHA-256 hash of your chosen password using any of the following methods:
     - **Built-in Utility:** Run `server.ConfigLoader` (`main` method) and enter the new password when prompted.
     - **macOS / Linux:** `printf "NewSecurePass" | shasum -a 256`
     - **Windows (PowerShell):** `[BitConverter]::ToString((New-Object Security.Cryptography.SHA256Managed).ComputeHash([Text.Encoding]::UTF8.GetBytes("NewSecurePass"))).Replace("-","").ToLower()`
 2. Replace the value of `admin.password.hash` in `config.properties`.
-3. Restart `ServerGUI` (and rebuild the JAR artifact if relying on the embedded fallback). *(Default factory password: `admin2026`)*
+3. Restart `ServerGUI` (and rebuild the JAR artifact if relying on the embedded fallback).
 
 ---
 
