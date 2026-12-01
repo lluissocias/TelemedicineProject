@@ -5,7 +5,6 @@ import hardware.BITalino;
 import hardware.Frame;
 import processing.SignalProcessor;
 import server.ConfigLoader;
-import gui.PatientGUI;
 
 import javax.swing.SwingUtilities;
 import java.io.BufferedReader;
@@ -22,6 +21,10 @@ import java.util.ArrayList;
 import java.util.LinkedList;
 import java.util.Locale;
 import java.util.Vector;
+import java.util.concurrent.BlockingQueue;
+import java.util.concurrent.LinkedBlockingQueue;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicReference;
 
 public class PatientLogic {
 
@@ -43,6 +46,9 @@ public class PatientLogic {
     private volatile boolean maxDurationReached = false;
     private volatile long alarmCooldownUntilMs = 0L;
     private volatile Thread acquisitionThread;
+
+    // Mantiene la sesión RFCOMM de BITalino abierta entre grabaciones para evitar el bloqueo de macOS
+    private BITalino activeBitalino = null;
 
     private String assignedPatientId = "PATIENT_01";
     private String currentSessionId;
@@ -225,14 +231,13 @@ public class PatientLogic {
         elapsedSeconds++;
         if (elapsedSeconds >= MAX_RECORDING_SECONDS) {
             maxDurationReached = true;
-            isRecording = false; // El hilo de adquisición cerrará sesión y enviará END_SESSION
+            isRecording = false;
         } else {
             gui.onRecordingTimeUpdated(elapsedSeconds, MIN_RECORDING_SECONDS);
         }
     }
 
     public void stopRecording() {
-        // No bloquea el EDT: solo indica al hilo de adquisición que cierre limpiamente
         isRecording = false;
     }
 
@@ -244,8 +249,6 @@ public class PatientLogic {
         }
 
         emergencyDispatched = false;
-
-        // 10-second grace period to avoid immediate re-triggering.
         alarmCooldownUntilMs = System.currentTimeMillis() + 10_000L;
 
         String cancelTime = getFormattedDateTime();
@@ -344,7 +347,6 @@ public class PatientLogic {
              BufferedReader in = new BufferedReader(
                      new InputStreamReader(socket.getInputStream(), StandardCharsets.UTF_8))) {
 
-            // 1. Iniciar sesión en el mismo socket
             out.println("START_SESSION;" + patientId + ";" + sessionId + ";" + getFormattedDateTime());
             String startAck = in.readLine();
             if (startAck == null || !startAck.startsWith("ACK_START_SESSION")) {
@@ -354,7 +356,6 @@ public class PatientLogic {
 
             long sessionStartTime = System.currentTimeMillis();
 
-            // 2. Bucle de muestras
             while (isRecording) {
                 long elapsedMs = System.currentTimeMillis() - sessionStartTime;
                 double tSec = elapsedMs / 1000.0;
@@ -418,7 +419,6 @@ public class PatientLogic {
                 Thread.sleep(sampleIntervalMs);
             }
 
-            // 3. Cierre ordenado de sesión en el mismo socket
             if (sessionStarted) {
                 out.println("END_SESSION;" + patientId + ";" + sessionId + ";" + getFormattedDateTime());
                 in.readLine();
@@ -445,11 +445,41 @@ public class PatientLogic {
 
     // ---------------- REAL BITALINO ACQUISITION ----------------
 
+    private synchronized void closeActiveBitalino() {
+        if (activeBitalino != null) {
+            try {
+                activeBitalino.close();
+            } catch (Exception ignored) {
+            } finally {
+                activeBitalino = null;
+            }
+        }
+    }
+
+    private String resolveBitalinoPort(BITalino probe) {
+        String configuredPort = ConfigLoader.getBitalinoPort();
+        String rawPort;
+
+        if ("auto".equalsIgnoreCase(configuredPort) || configuredPort.isEmpty()) {
+            Vector<String> ports = probe.findDevices();
+            if (ports.isEmpty()) {
+                return null;
+            }
+            rawPort = ports.firstElement();
+        } else {
+            rawPort = configuredPort;
+        }
+
+        boolean isWindows = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
+        return (isWindows || rawPort.startsWith("/dev/") || rawPort.contains(":"))
+                ? rawPort
+                : "/dev/" + rawPort;
+    }
+
     private void runRealBitalinoAcquisition(
             String patientId,
             String sessionId) {
 
-        BITalino bitalino = null;
         int sampleCounter = 0;
         int samplingHz = ConfigLoader.getBitalinoSamplingHz();
         int windowSamples = samplingHz * 10;
@@ -459,32 +489,34 @@ public class PatientLogic {
         boolean deviceNotFound = false;
 
         try {
-            bitalino = new BITalino();
-            String configuredPort = ConfigLoader.getBitalinoPort();
-            String rawPort;
+            int[] channels = new int[]{1, 4}; // A2 = ECG, A5 = ACC
 
-            if ("auto".equalsIgnoreCase(configuredPort) || configuredPort.isEmpty()) {
-                Vector<String> ports = bitalino.findDevices();
-                if (ports.isEmpty()) {
+            // Si ya tenemos el enlace abierto de una grabación anterior, reutilizamos la conexión RFCOMM
+            if (activeBitalino != null && activeBitalino.isConnected()) {
+                try {
+                    System.out.println("[BITALINO] Reusing active Bluetooth connection at " + samplingHz + " Hz");
+                    activeBitalino.start(channels);
+                } catch (Exception reuseEx) {
+                    System.out.println("[BITALINO] Active link stale, reopening port...");
+                    closeActiveBitalino();
+                }
+            }
+
+            if (activeBitalino == null || !activeBitalino.isConnected()) {
+                BITalino freshBitalino = new BITalino();
+                String port = resolveBitalinoPort(freshBitalino);
+                if (port == null) {
                     deviceNotFound = true;
                     isRecording = false;
                     SwingUtilities.invokeLater(gui::onBitalinoNotFound);
                     return;
                 }
-                rawPort = ports.firstElement();
-            } else {
-                rawPort = configuredPort;
+
+                System.out.println("[BITALINO] Connecting to: " + port + " at " + samplingHz + " Hz");
+                freshBitalino.open(port, samplingHz);
+                activeBitalino = freshBitalino;
+                activeBitalino.start(channels);
             }
-
-            boolean isWindows = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
-            String port = (isWindows || rawPort.startsWith("/dev/") || rawPort.contains(":"))
-                    ? rawPort
-                    : "/dev/" + rawPort;
-
-            System.out.println("[BITALINO] Connecting to: " + port + " at " + samplingHz + " Hz");
-            bitalino.open(port, samplingHz);
-            Thread.sleep(1500);
-            bitalino.start(new int[]{1, 4}); // A2 = ECG, A5 = ACC
 
             try (Socket socket = openConfiguredSocket();
                  PrintWriter out = new PrintWriter(
@@ -499,8 +531,37 @@ public class PatientLogic {
                 }
                 sessionStarted = true;
 
+                BlockingQueue<String> outboundQueue = new LinkedBlockingQueue<>(2000);
+                AtomicReference<Exception> networkError = new AtomicReference<>(null);
+
+                Thread senderThread = new Thread(() -> {
+                    try {
+                        while (isRecording && networkError.get() == null) {
+                            String msg = outboundQueue.poll(100, TimeUnit.MILLISECONDS);
+                            if (msg == null) continue;
+                            synchronized (out) {
+                                out.println(msg);
+                                String ack = in.readLine();
+                                if (ack == null || !ack.startsWith("ACK_")) {
+                                    throw new IOException("Server disconnected during BITalino stream: " + ack);
+                                }
+                            }
+                        }
+                    } catch (Exception e) {
+                        if (isRecording) {
+                            networkError.set(e);
+                            isRecording = false;
+                        }
+                    }
+                }, "BitalinoTcpSenderThread");
+                senderThread.start();
+
                 while (isRecording) {
-                    Frame[] frames = bitalino.read(10);
+                    if (networkError.get() != null) {
+                        throw networkError.get();
+                    }
+
+                    Frame[] frames = activeBitalino.read(10);
                     if (frames == null || frames.length == 0) {
                         throw new IOException("No frames received from BITalino");
                     }
@@ -510,7 +571,6 @@ public class PatientLogic {
                             break;
                         }
 
-                        // Timestamp real derivado de la frecuencia de muestreo
                         long elapsedMs = Math.round(sampleCounter * (1000.0 / samplingHz));
                         int ecgVal = f.analog[0];
                         int accXVal = 512;
@@ -524,10 +584,8 @@ public class PatientLogic {
                                 accXVal, accYVal, accZVal, ecgVal
                         );
 
-                        out.println(dataMessage);
-                        String ack = in.readLine();
-                        if (ack == null || !ack.startsWith("ACK_DATA")) {
-                            throw new IOException("Server disconnected during BITalino stream: " + ack);
+                        if (!outboundQueue.offer(dataMessage)) {
+                            throw new IOException("Telemetry buffer overflow: server too slow");
                         }
 
                         double ax = SignalProcessor.rawToAccG(accXVal);
@@ -547,24 +605,36 @@ public class PatientLogic {
 
                         sampleCounter++;
                         if (sampleCounter % samplingHz == 0) {
-                            evaluateSlidingWindow(slidingWindow, windowSamples, patientId, sessionId, out, in);
+                            synchronized (out) {
+                                evaluateSlidingWindow(slidingWindow, windowSamples, patientId, sessionId, out, in);
+                            }
                         }
                     }
                 }
 
+                senderThread.join(2000);
+                if (networkError.get() != null) {
+                    throw networkError.get();
+                }
+
                 if (sessionStarted) {
-                    out.println("END_SESSION;" + patientId + ";" + sessionId + ";" + getFormattedDateTime());
-                    in.readLine();
+                    synchronized (out) {
+                        out.println("END_SESSION;" + patientId + ";" + sessionId + ";" + getFormattedDateTime());
+                        in.readLine();
+                    }
                 }
             }
 
-            bitalino.stop();
+            // Detener el muestreo dejando el puerto Bluetooth abierto en reposo para la siguiente grabación
+            if (activeBitalino != null) {
+                activeBitalino.stop();
+            }
 
         } catch (Exception ex) {
             hadError = true;
             System.err.println("[BITALINO ACQUISITION ERROR] " + ex.getMessage());
             isRecording = false;
-            // Si falló BITalino pero el servidor sigue vivo, cerramos la sesión abierta
+            closeActiveBitalino();
             if (sessionStarted) {
                 sendSingleMessageToServer("END_SESSION;" + patientId + ";" + sessionId + ";" + getFormattedDateTime());
             }
@@ -572,11 +642,6 @@ public class PatientLogic {
                     gui.onAcquisitionError("BITalino acquisition error: " + ex.getMessage()));
         } finally {
             isRecording = false;
-            if (bitalino != null) {
-                try {
-                    bitalino.close();
-                } catch (Exception ignored) {}
-            }
             if (!hadError && !deviceNotFound) {
                 if (maxDurationReached) {
                     gui.onRecordingStopped(sessionId);
@@ -601,6 +666,7 @@ public class PatientLogic {
                     Thread.currentThread().interrupt();
                 }
             }
+            closeActiveBitalino();
             sendSingleMessageToServer("LOGOUT;" + assignedPatientId);
             if (onFinished != null) {
                 SwingUtilities.invokeLater(onFinished);

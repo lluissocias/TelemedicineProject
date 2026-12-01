@@ -10,7 +10,7 @@ import javax.swing.border.EmptyBorder;
 import javax.swing.border.LineBorder;
 import java.awt.*;
 
-public class PatientGUI extends JFrame {
+public class    PatientGUI extends JFrame {
 
     // ---------------- COLORS ----------------
 
