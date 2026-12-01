@@ -14,70 +14,152 @@ import java.sql.PreparedStatement;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.util.List;
-import java.util.Scanner;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
-
 /**
  * Multi-threaded TCP server for the NeuroMonitor epilepsy telemedicine platform.
  * <p>
- * Listens for incoming patient and doctor portal connections, persists biosignal
- * telemetry, symptom journals, emergency alerts, and clinical annotations into SQLite,
- * and provides a password-protected administrator console for controlled shutdown.
+ * Managed exclusively through {@link gui.ServerGUI}. Listens for incoming patient
+ * and doctor portal connections and persists biosignal telemetry, symptom journals,
+ * emergency alerts, and clinical annotations into SQLite.
  */
 public class HospitalServer {
+
+    /**
+     * Listener interface for forwarding server lifecycle events and logs to the GUI.
+     */
+    public interface ServerEventListener {
+        void onLog(String message, boolean isError);
+        void onClientCountChanged(int activeClients);
+        void onServerStateChanged(boolean running);
+    }
 
     private static final int PORT = ConfigLoader.getServerPort();
     private static final AtomicInteger activeClients = new AtomicInteger(0);
     private static final List<Socket> activeSockets = new CopyOnWriteArrayList<>();
-    private static final ExecutorService clientPool = Executors.newCachedThreadPool();
     private static final Object ALERT_LOCK = new Object();
-    private static volatile boolean running = true;
-    private static ServerSocket serverSocket;
 
+    private static ExecutorService clientPool;
+    private static volatile boolean running = false;
+    private static ServerSocket serverSocket;
+    private static Thread acceptThread;
+    private static volatile ServerEventListener eventListener;
+
+    // Prevent instantiation
+    private HospitalServer() {
+    }
+
+    // ---------------- LISTENER & STATUS API ----------------
+
+    public static void setEventListener(ServerEventListener listener) {
+        eventListener = listener;
+    }
+
+    public static boolean isRunning() {
+        return running;
+    }
+
+    public static int getActiveClientCount() {
+        return activeClients.get();
+    }
+
+    public static int getPort() {
+        return PORT;
+    }
+
+    private static void log(String message) {
+        System.out.println(message);
+        ServerEventListener listener = eventListener;
+        if (listener != null) {
+            listener.onLog(message, false);
+        }
+    }
+
+    private static void logError(String message) {
+        System.err.println(message);
+        ServerEventListener listener = eventListener;
+        if (listener != null) {
+            listener.onLog(message, true);
+        }
+    }
+
+    private static void notifyClientCount() {
+        ServerEventListener listener = eventListener;
+        if (listener != null) {
+            listener.onClientCountChanged(activeClients.get());
+        }
+    }
+
+    private static void notifyServerState(boolean isNowRunning) {
+        ServerEventListener listener = eventListener;
+        if (listener != null) {
+            listener.onServerStateChanged(isNowRunning);
+        }
+    }
+
+    // ---------------- LIFECYCLE CONTROL ----------------
 
     /**
-     * Entry point for the hospital telemedicine server.
-     * <p>
-     * Initializes the SQLite database, launches the interactive administrator console
-     * on a daemon thread, binds the TCP {@link ServerSocket} on the configured port,
-     * and dispatches each accepted client connection to {@link ClientHandler}.
-     *
-     * @param args command-line arguments (not used)
+     * Starts the TCP server on a background thread.
      */
-    public static void main(String[] args) {
-        System.out.println("====================================================");
-        System.out.println("   NEUROMONITOR - HOSPITAL TELEMEDICINE SERVER");
-        System.out.println("====================================================");
+    public static synchronized void startServerAsync() {
+        if (running) {
+            return;
+        }
+        acceptThread = new Thread(HospitalServer::runServerLoop, "HospitalServerAcceptThread");
+        acceptThread.start();
+    }
+
+    /**
+     * Initiates a controlled server shutdown, closing the listening socket
+     * and disconnecting all active clients cleanly.
+     */
+    public static synchronized void stopServer() {
+        if (!running) {
+            return;
+        }
+        log("[SERVER] Initiating server shutdown...");
+        running = false;
+        try {
+            if (serverSocket != null && !serverSocket.isClosed()) {
+                serverSocket.close();
+            }
+        } catch (Exception e) {
+            logError("[SERVER SHUTDOWN ERROR] " + e.getMessage());
+        }
+    }
+
+    private static void runServerLoop() {
+        log("====================================================");
+        log("   NEUROMONITOR - HOSPITAL TELEMEDICINE SERVER");
+        log("====================================================");
 
         DatabaseManager.initializeDatabase();
-
-        // Start interactive administrator console thread (Requirement R8)
-        Thread adminThread = new Thread(HospitalServer::runAdminConsole, "AdminConsoleThread");
-        adminThread.setDaemon(true);
-        adminThread.start();
+        clientPool = Executors.newCachedThreadPool();
+        running = true;
+        notifyServerState(true);
 
         try {
             serverSocket = new ServerSocket();
             serverSocket.setReuseAddress(true);
             serverSocket.bind(new InetSocketAddress(PORT));
 
-            System.out.println("[HOSPITAL SERVER] Listening for TCP connections on port " + PORT + "...");
-            System.out.println("[ADMIN CONSOLE] Type 'status' to check active clients or 'shutdown' for controlled termination.");
+            log("[HOSPITAL SERVER] Listening for TCP connections on port " + PORT + "...");
 
             while (running) {
                 try {
                     Socket clientSocket = serverSocket.accept();
                     activeClients.incrementAndGet();
                     activeSockets.add(clientSocket);
+                    notifyClientCount();
                     clientPool.submit(new ClientHandler(clientSocket));
                 } catch (SocketException se) {
                     if (!running) {
-                        System.out.println("[HOSPITAL SERVER] Server socket closed cleanly.");
+                        log("[HOSPITAL SERVER] Server socket closed cleanly.");
                     } else {
                         throw se;
                     }
@@ -85,19 +167,21 @@ public class HospitalServer {
             }
         } catch (Exception e) {
             if (running) {
-                System.err.println("[HOSPITAL SERVER ERROR] " + e.getMessage());
+                logError("[HOSPITAL SERVER ERROR] " + e.getMessage());
                 e.printStackTrace();
             }
         } finally {
+            running = false;
             shutdownActiveClients();
+            notifyServerState(false);
+            log("[HOSPITAL SERVER] Server terminated safely.");
         }
-        System.out.println("[HOSPITAL SERVER] Server terminated safely.");
     }
+
     /**
      * Closes all currently open client sockets and gracefully shuts down the
      * client thread pool, forcing termination if workers do not finish within 3 seconds.
      */
-
     private static void shutdownActiveClients() {
         for (Socket s : activeSockets) {
             try {
@@ -107,122 +191,31 @@ public class HospitalServer {
             } catch (Exception ignored) {}
         }
         activeSockets.clear();
-        clientPool.shutdown();
-        try {
-            if (!clientPool.awaitTermination(3, TimeUnit.SECONDS)) {
+        activeClients.set(0);
+        notifyClientCount();
+
+        if (clientPool != null) {
+            clientPool.shutdown();
+            try {
+                if (!clientPool.awaitTermination(3, TimeUnit.SECONDS)) {
+                    clientPool.shutdownNow();
+                }
+            } catch (InterruptedException e) {
                 clientPool.shutdownNow();
-            }
-        } catch (InterruptedException e) {
-            clientPool.shutdownNow();
-            Thread.currentThread().interrupt();
-        }
-    }
-
-    // --- ADMINISTRATOR CONSOLE & PASSWORD-PROTECTED SHUTDOWN (REQUIREMENT R8) ---
-
-    /**
-     * Runs the interactive server administrator console on standard input.
-     * <p>
-     * Supports the {@code status} command to inspect active client connections and
-     * the {@code shutdown} command, which verifies the SHA-256 administrator password
-     * (up to 3 attempts) and prompts for confirmation if clients are connected.
-     */
-    private static void runAdminConsole() {
-        Scanner scanner = new Scanner(System.in);
-        String expectedHash = ConfigLoader.getAdminPasswordHash();
-
-        while (running) {
-            if (!scanner.hasNextLine()) {
-                break;
-            }
-            String cmd = scanner.nextLine().trim();
-
-            if ("status".equalsIgnoreCase(cmd)) {
-                System.out.println("[ADMIN STATUS] Server running on port " + PORT
-                        + " | Active client connections: " + activeClients.get());
-
-            } else if ("shutdown".equalsIgnoreCase(cmd)) {
-                if (expectedHash.isEmpty()) {
-                    System.err.println("[ADMIN SECURITY] No administrator password hash configured in config.properties. Shutdown aborted.");
-                    continue;
-                }
-
-                System.out.println("[ADMIN SHUTDOWN] Controlled shutdown initiated.");
-                boolean authenticated = false;
-
-                for (int attempt = 1; attempt <= 3; attempt++) {
-                    System.out.print("Enter administrator password (attempt " + attempt + "/3): ");
-                    if (!scanner.hasNextLine()) {
-                        return;
-                    }
-                    String passwordInput = scanner.nextLine().trim();
-                    String inputHash = ConfigLoader.sha256(passwordInput);
-
-                    if (expectedHash.equalsIgnoreCase(inputHash)) {
-                        authenticated = true;
-                        break;
-                    } else {
-                        System.out.println("[ADMIN SECURITY] Incorrect password.");
-                    }
-                }
-
-                if (!authenticated) {
-                    System.out.println("[ADMIN SECURITY] Maximum attempts (3) exceeded. Shutdown aborted.");
-                    continue;
-                }
-
-                int connected = activeClients.get();
-                System.out.println("[ADMIN SHUTDOWN] Authentication successful. Active client connections: " + connected);
-
-                if (connected > 0) {
-                    System.out.print("Warning: " + connected + " client(s) currently connected. Confirm shutdown? (yes/no): ");
-                    if (!scanner.hasNextLine()) {
-                        continue;
-                    }
-                    String confirm = scanner.nextLine().trim();
-                    if (!"yes".equalsIgnoreCase(confirm) && !"y".equalsIgnoreCase(confirm)) {
-                        System.out.println("[ADMIN SHUTDOWN] Shutdown cancelled by administrator.");
-                        continue;
-                    }
-                }
-
-                System.out.println("[SERVER] Initiating controlled server shutdown...");
-                running = false;
-                try {
-                    if (serverSocket != null && !serverSocket.isClosed()) {
-                        serverSocket.close();
-                    }
-                } catch (Exception e) {
-                    System.err.println("[ADMIN SHUTDOWN ERROR] " + e.getMessage());
-                }
-                break;
-
-            } else if (!cmd.isEmpty()) {
-                System.out.println("[ADMIN CONSOLE] Unknown command. Use 'status' or 'shutdown'.");
+                Thread.currentThread().interrupt();
             }
         }
     }
 
-    // --- MULTI-THREADED CLIENT PROTOCOL HANDLER ---
-    /**
-     * Worker task that handles the lifetime of a single TCP client connection,
-     * reading semicolon-delimited protocol commands and executing them against SQLite.
-     */
+    // ---------------- MULTI-THREADED CLIENT PROTOCOL HANDLER ----------------
+
     private static class ClientHandler implements Runnable {
         private final Socket socket;
-        /**
-         * Creates a new handler bound to the given client socket.
-         *
-         * @param socket accepted client TCP socket
-         */
+
         public ClientHandler(Socket socket) {
             this.socket = socket;
         }
-        /**
-         * Opens UTF-8 streams and a dedicated database connection for the client,
-         * processes incoming commands until disconnection or server shutdown, and
-         * releases all resources upon exit.
-         */
+
         @Override
         public void run() {
             try (BufferedReader in = new BufferedReader(
@@ -240,17 +233,20 @@ public class HospitalServer {
                 }
             } catch (Exception e) {
                 if (running) {
-                    System.err.println("[CLIENT HANDLER] Client disconnected: " + e.getMessage());
+                    logError("[CLIENT HANDLER] Client disconnected: " + e.getMessage());
                 }
             } finally {
                 activeSockets.remove(socket);
-                activeClients.decrementAndGet();
+                int remaining = activeClients.decrementAndGet();
+                if (remaining < 0) {
+                    activeClients.set(0);
+                }
+                notifyClientCount();
                 try {
                     socket.close();
                 } catch (Exception ignored) {}
             }
         }
-
 
         private void handleProtocolMessage(String message, PrintWriter out, Connection conn) {
             try {
@@ -289,7 +285,7 @@ public class HospitalServer {
                             pstmt.executeUpdate();
                         }
 
-                        System.out.println("[SERVER] Saved daily symptom journal " + journalCode + " for " + patientId);
+                        log("[SERVER] Saved daily symptom journal " + journalCode + " for " + patientId);
                         out.println("ACK_SYMPTOMS;" + journalCode);
                     } else {
                         out.println("ERR_INVALID_SYMPTOMS_FORMAT");
@@ -311,7 +307,7 @@ public class HospitalServer {
                             pstmt.executeUpdate();
                         }
 
-                        System.out.println("[SERVER] Started telemetry session " + sessionId + " for " + patientId);
+                        log("[SERVER] Started telemetry session " + sessionId + " for " + patientId);
                         out.println("ACK_START_SESSION");
                     } else {
                         out.println("ERR_INVALID_START_SESSION");
@@ -359,7 +355,7 @@ public class HospitalServer {
                             pstmt.executeUpdate();
                         }
 
-                        System.out.println("[SERVER] Ended telemetry session " + sessionId);
+                        log("[SERVER] Ended telemetry session " + sessionId);
                         out.println("ACK_END_SESSION");
                     } else {
                         out.println("ERR_INVALID_END_SESSION");
@@ -385,8 +381,9 @@ public class HospitalServer {
                             pstmt.executeUpdate();
                         }
 
-                        System.err.printf("[EMERGENCY ALERT] Automatic seizure dispatch triggered for %s (Session: %s, HR: %.1f BPM)%n",
-                                patientId, sessionId, bpm);
+                        logError(String.format(
+                                "[EMERGENCY ALERT] Automatic seizure dispatch triggered for %s (Session: %s, HR: %.1f BPM)",
+                                patientId, sessionId, bpm));
                         out.println("ACK_EMERGENCY");
                     } else {
                         out.println("ERR_INVALID_EMERGENCY");
@@ -525,7 +522,7 @@ public class HospitalServer {
                             pstmt.executeUpdate();
                         }
 
-                        System.out.println("[SERVER] Added clinical annotation for " + patientId + " / " + sessionId);
+                        log("[SERVER] Added clinical annotation for " + patientId + " / " + sessionId);
                         out.println("ACK_CLINICAL_NOTE");
                     } else {
                         out.println("ERR_INVALID_CLINICAL_NOTE");
@@ -556,19 +553,19 @@ public class HospitalServer {
                 } else if (message.startsWith("LOGOUT;")) {
                     String[] parts = message.split(";", 2);
                     String patientId = (parts.length >= 2 && !parts[1].trim().isEmpty()) ? parts[1].trim() : "UNKNOWN";
-                    System.out.println("[SERVER] Patient portal session closed for " + patientId);
+                    log("[SERVER] Patient portal session closed for " + patientId);
                     out.println("ACK_LOGOUT");
 
                 } else {
-                    System.out.println("[SERVER] Unknown command received: " + message);
+                    log("[SERVER] Unknown command received: " + message);
                     out.println("ERR_UNKNOWN_COMMAND");
                 }
 
             } catch (SQLException e) {
-                System.err.println("[SERVER DB ERROR] " + e.getMessage());
+                logError("[SERVER DB ERROR] " + e.getMessage());
                 out.println("ERR_DATABASE;" + e.getMessage());
             } catch (Exception e) {
-                System.err.println("[SERVER PROTOCOL ERROR] " + e.getMessage());
+                logError("[SERVER PROTOCOL ERROR] " + e.getMessage());
                 out.println("ERR_PROTOCOL;" + e.getMessage());
             }
         }

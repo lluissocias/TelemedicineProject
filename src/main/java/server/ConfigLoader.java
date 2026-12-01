@@ -1,12 +1,14 @@
 package server;
 
 import java.io.Console;
+import java.io.File;
 import java.io.FileInputStream;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
 import java.util.Properties;
 import java.util.Scanner;
+
 /**
  * Loads and provides access to application configuration parameters from
  * {@code config.properties}, falling back to safe default values when keys
@@ -17,19 +19,64 @@ public class ConfigLoader {
 
     private static final String CONFIG_FILE = "config.properties";
     private static final Properties properties = new Properties();
+    private static File baseDir = new File(".");
 
     static {
-        try (InputStream input = new FileInputStream(CONFIG_FILE)) {
-            properties.load(input);
-            System.out.println("[CONFIG] Loaded configuration from " + CONFIG_FILE);
-            if (getAdminPasswordHash().isEmpty()) {
-                System.err.println("[CONFIG WARNING] 'admin.password.hash' is empty in " + CONFIG_FILE
-                        + ". Admin shutdown will be unavailable until configured.");
+        boolean loaded = false;
+        File configFile = resolveConfigFile();
+
+        if (configFile != null && configFile.exists()) {
+            baseDir = configFile.getAbsoluteFile().getParentFile();
+            try (InputStream input = new FileInputStream(configFile)) {
+                properties.load(input);
+                if (!getAdminPasswordHash().isEmpty()) {
+                    loaded = true;
+                    System.out.println("[CONFIG] Loaded configuration from " + configFile.getAbsolutePath());
+                }
+            } catch (Exception e) {
+                System.err.println("[CONFIG WARNING] Could not read external " + configFile.getAbsolutePath() + ", trying embedded config...");
             }
-        } catch (Exception e) {
-            System.err.println("[CONFIG WARNING] Could not read " + CONFIG_FILE + ", using fallback defaults.");
+        }
+
+        if (!loaded) {
+            try (InputStream internal = ConfigLoader.class.getResourceAsStream("/" + CONFIG_FILE)) {
+                if (internal != null) {
+                    properties.load(internal);
+                    System.out.println("[CONFIG] Loaded embedded configuration from JAR.");
+                } else {
+                    System.err.println("[CONFIG WARNING] Could not find " + CONFIG_FILE + ", using fallback defaults.");
+                }
+            } catch (Exception e) {
+                System.err.println("[CONFIG WARNING] Could not read embedded " + CONFIG_FILE + ", using fallback defaults.");
+            }
         }
     }
+    /**
+     * Resolves {@code config.properties} by checking the current working directory first,
+     * and then the directory containing the running JAR file (needed for macOS double-click launch).
+     */
+    private static File resolveConfigFile() {
+        File local = new File(CONFIG_FILE);
+        if (local.exists() && local.isFile()) {
+            return local;
+        }
+        try {
+            File codeLocation = new File(
+                    ConfigLoader.class.getProtectionDomain().getCodeSource().getLocation().toURI()
+            );
+            File jarDir = codeLocation.isFile() ? codeLocation.getParentFile() : codeLocation;
+            if (jarDir != null) {
+                File nextToJar = new File(jarDir, CONFIG_FILE);
+                if (nextToJar.exists() && nextToJar.isFile()) {
+                    return nextToJar;
+                }
+                baseDir = jarDir;
+            }
+        } catch (Exception ignored) {
+        }
+        return null;
+    }
+
     /**
      * Parses an integer property from the loaded configuration.
      *
@@ -50,6 +97,7 @@ public class ConfigLoader {
             return defaultValue;
         }
     }
+
     /**
      * Returns the configured hostname or IP address of the hospital server.
      *
@@ -58,6 +106,7 @@ public class ConfigLoader {
     public static String getServerHost() {
         return properties.getProperty("server.host", "localhost").trim();
     }
+
     /**
      * Returns the configured TCP port of the hospital server.
      *
@@ -66,14 +115,22 @@ public class ConfigLoader {
     public static int getServerPort() {
         return getIntProperty("server.port", 9000);
     }
+
     /**
-     * Returns the file path of the SQLite database.
+     * Returns the file path of the SQLite database. Relative paths are resolved
+     * against the directory where {@code config.properties} (or the JAR) resides.
      *
      * @return database file path, defaulting to {@code "hospital.db"}
      */
     public static String getDbPath() {
-        return properties.getProperty("db.path", "hospital.db").trim();
+        String rawPath = properties.getProperty("db.path", "hospital.db").trim();
+        File dbFile = new File(rawPath);
+        if (dbFile.isAbsolute()) {
+            return rawPath;
+        }
+        return new File(baseDir, rawPath).getAbsolutePath();
     }
+
     /**
      * Returns the configured serial/Bluetooth port for the BITalino device.
      *
@@ -82,6 +139,7 @@ public class ConfigLoader {
     public static String getBitalinoPort() {
         return properties.getProperty("bitalino.port", "auto").trim();
     }
+
     /**
      * Returns the configured BITalino sampling frequency in Hertz.
      *
@@ -90,6 +148,7 @@ public class ConfigLoader {
     public static int getBitalinoSamplingHz() {
         return getIntProperty("bitalino.sampling.hz", 100);
     }
+
     /**
      * Returns the configured SHA-256 hexadecimal hash of the administrator password.
      *

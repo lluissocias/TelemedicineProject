@@ -8,8 +8,6 @@ import java.io.BufferedReader;
 import java.io.InputStreamReader;
 import java.io.OutputStreamWriter;
 import java.io.PrintWriter;
-import java.lang.reflect.Field;
-import java.net.ServerSocket;
 import java.net.Socket;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
@@ -23,18 +21,10 @@ class HospitalServerTest {
 
     private static final String TEST_PATIENT = "TEST_P_INT";
     private static final String TEST_SESSION = "TEST_S_INT";
-    private static Thread serverThread;
 
     @BeforeAll
     static void startServer() throws Exception {
-        // Ensures running = true in case it is re-executed within the same JVM
-        Field runningField = HospitalServer.class.getDeclaredField("running");
-        runningField.setAccessible(true);
-        runningField.set(null, true);
-
-        serverThread = new Thread(() -> HospitalServer.main(new String[]{}), "TestHospitalServer");
-        serverThread.setDaemon(true);
-        serverThread.start();
+        HospitalServer.startServerAsync();
 
         // Wait until the port is listening (max 3 seconds)
         int port = ConfigLoader.getServerPort();
@@ -47,24 +37,17 @@ class HospitalServerTest {
                 Thread.sleep(100);
             }
         }
-        assertTrue(ready, "HospitalServer no arrancó a tiempo en el puerto " + port);
+        assertTrue(ready, "HospitalServer did not start in time on port " + port);
     }
 
     @AfterAll
     static void stopServerAndCleanupDb() throws Exception {
-        // 1. Clean the server shutdown
-        Field runningField = HospitalServer.class.getDeclaredField("running");
-        runningField.setAccessible(true);
-        runningField.set(null, false);
+        // 1. Clean server shutdown
+        HospitalServer.stopServer();
 
-        Field socketField = HospitalServer.class.getDeclaredField("serverSocket");
-        socketField.setAccessible(true);
-        ServerSocket ss = (ServerSocket) socketField.get(null);
-        if (ss != null && !ss.isClosed()) {
-            ss.close();
-        }
-        if (serverThread != null) {
-            serverThread.join(2000);
+        // Wait briefly for the server loop to finish closing
+        for (int i = 0; i < 20 && HospitalServer.isRunning(); i++) {
+            Thread.sleep(100);
         }
 
         // 2. Clean up test data in hospital.db
@@ -157,7 +140,7 @@ class HospitalServerTest {
         assertEquals("SIGNAL_ROW;20;512;512;616;700", signals.get(0));
     }
 
-    // --- 4. Emercency Alerts ---
+    // --- 4. Emergency Alerts ---
 
     @Test
     void testEmergencyAndPollAlert() throws Exception {
