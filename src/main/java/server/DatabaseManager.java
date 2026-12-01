@@ -4,11 +4,22 @@ import java.sql.Connection;
 import java.sql.DriverManager;
 import java.sql.SQLException;
 import java.sql.Statement;
+/**
+ * Manages SQLite database connections and schema initialization for the
+ * hospital telemedicine server. Configures Write-Ahead Logging (WAL) and
+ * busy timeouts to support concurrent multi-threaded access.
+ */
 
 public class DatabaseManager {
 
     private static final String DB_URL = "jdbc:sqlite:" + ConfigLoader.getDbPath() + "?busy_timeout=5000";
-
+    /**
+     * Opens a new connection to the configured SQLite database and sets a
+     * 5-second busy timeout to prevent locking errors under concurrent access.
+     *
+     * @return an open {@link Connection} to the SQLite database
+     * @throws SQLException if a database access error occurs
+     */
     public static Connection connect() throws SQLException {
         Connection conn = DriverManager.getConnection(DB_URL);
         try (Statement stmt = conn.createStatement()) {
@@ -17,11 +28,23 @@ public class DatabaseManager {
         }
         return conn;
     }
-
+    /**
+     * Returns a new connection to the SQLite database. Delegates directly to {@link #connect()}.
+     *
+     * @return an open {@link Connection} to the SQLite database
+     * @throws SQLException if a database access error occurs
+     */
     public static Connection getConnection() throws SQLException {
         return connect();
     }
-
+    /**
+     * Initializes the SQLite database schema if it does not already exist.
+     * <p>
+     * Enables WAL journal mode, creates the {@code journals}, {@code sessions},
+     * {@code biosignals}, {@code alerts}, and {@code clinical_notes} tables,
+     * ensures backward-compatible columns are present, and creates indexes
+     * for frequent server queries.
+     */
     public static void initializeDatabase() {
         String createJournalsTable = """
                 CREATE TABLE IF NOT EXISTS journals (
