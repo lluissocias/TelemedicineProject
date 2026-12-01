@@ -764,7 +764,7 @@ public class PatientLogic {
      * sends a {@code LOGOUT} notification to the server, and invokes the completion callback
      * on the Swing Event Dispatch Thread.
      *
-     * @param onFinished  optional callback executed once logout completes
+     * @param onFinished  optional callback  executed once logout completes
      */
     public void logoutAsync(Runnable onFinished) {
         new Thread(() -> {
