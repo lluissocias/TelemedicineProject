@@ -21,6 +21,14 @@ import java.util.concurrent.Executors;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 
+
+/**
+ * Multi-threaded TCP server for the NeuroMonitor epilepsy telemedicine platform.
+ * <p>
+ * Listens for incoming patient and doctor portal connections, persists biosignal
+ * telemetry, symptom journals, emergency alerts, and clinical annotations into SQLite,
+ * and provides a password-protected administrator console for controlled shutdown.
+ */
 public class HospitalServer {
 
     private static final int PORT = ConfigLoader.getServerPort();
@@ -31,6 +39,16 @@ public class HospitalServer {
     private static volatile boolean running = true;
     private static ServerSocket serverSocket;
 
+
+    /**
+     * Entry point for the hospital telemedicine server.
+     * <p>
+     * Initializes the SQLite database, launches the interactive administrator console
+     * on a daemon thread, binds the TCP {@link ServerSocket} on the configured port,
+     * and dispatches each accepted client connection to {@link ClientHandler}.
+     *
+     * @param args command-line arguments (not used)
+     */
     public static void main(String[] args) {
         System.out.println("====================================================");
         System.out.println("   NEUROMONITOR - HOSPITAL TELEMEDICINE SERVER");
@@ -75,6 +93,10 @@ public class HospitalServer {
         }
         System.out.println("[HOSPITAL SERVER] Server terminated safely.");
     }
+    /**
+     * Closes all currently open client sockets and gracefully shuts down the
+     * client thread pool, forcing termination if workers do not finish within 3 seconds.
+     */
 
     private static void shutdownActiveClients() {
         for (Socket s : activeSockets) {
@@ -98,6 +120,13 @@ public class HospitalServer {
 
     // --- ADMINISTRATOR CONSOLE & PASSWORD-PROTECTED SHUTDOWN (REQUIREMENT R8) ---
 
+    /**
+     * Runs the interactive server administrator console on standard input.
+     * <p>
+     * Supports the {@code status} command to inspect active client connections and
+     * the {@code shutdown} command, which verifies the SHA-256 administrator password
+     * (up to 3 attempts) and prompts for confirmation if clients are connected.
+     */
     private static void runAdminConsole() {
         Scanner scanner = new Scanner(System.in);
         String expectedHash = ConfigLoader.getAdminPasswordHash();
@@ -175,14 +204,25 @@ public class HospitalServer {
     }
 
     // --- MULTI-THREADED CLIENT PROTOCOL HANDLER ---
-
+    /**
+     * Worker task that handles the lifetime of a single TCP client connection,
+     * reading semicolon-delimited protocol commands and executing them against SQLite.
+     */
     private static class ClientHandler implements Runnable {
         private final Socket socket;
-
+        /**
+         * Creates a new handler bound to the given client socket.
+         *
+         * @param socket accepted client TCP socket
+         */
         public ClientHandler(Socket socket) {
             this.socket = socket;
         }
-
+        /**
+         * Opens UTF-8 streams and a dedicated database connection for the client,
+         * processes incoming commands until disconnection or server shutdown, and
+         * releases all resources upon exit.
+         */
         @Override
         public void run() {
             try (BufferedReader in = new BufferedReader(
@@ -210,6 +250,7 @@ public class HospitalServer {
                 } catch (Exception ignored) {}
             }
         }
+
 
         private void handleProtocolMessage(String message, PrintWriter out, Connection conn) {
             try {
