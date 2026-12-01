@@ -547,8 +547,6 @@ public class PatientLogic {
      * and accelerometer (A5) frames to the hospital server, and performs real-time
      * sliding-window seizure detection.
      *
-     * @param patientId canonical patient identifier
-     * @param sessionId generated session identifier
      */
     private synchronized void closeActiveBitalino() {
         if (activeBitalino != null) {
