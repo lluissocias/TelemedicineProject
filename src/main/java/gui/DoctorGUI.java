@@ -14,7 +14,14 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.atomic.AtomicBoolean;
-
+/**
+ * Swing-based clinical dashboard for attending physicians on the NeuroMonitor
+ * epilepsy telemedicine platform.
+ * <p>
+ * Displays patient symptom journals and recorded telemetry sessions, polls the
+ * hospital server for real-time seizure emergency alerts, renders ECG and
+ * accelerometer (SVM) waveforms, and supports clinical annotations and PDF export.
+ */
 public class DoctorGUI extends JFrame {
 
     // -------------------- LÓGICA --------------------
@@ -78,7 +85,10 @@ public class DoctorGUI extends JFrame {
     private SignalChartPanel chartPanel;
 
     // -------------------- CONSTRUCTOR --------------------
-
+    /**
+     * Initializes the doctor clinical dashboard window, builds all Swing UI
+     * components, and starts the background emergency alert polling timer.
+     */
     public DoctorGUI() {
         super("NeuroMonitor - Clinical Epilepsy Dashboard");
 
@@ -888,7 +898,10 @@ public class DoctorGUI extends JFrame {
     }
 
     // -------------------- VISUALIZADOR DE SEÑALES --------------------
-
+    /**
+     * Custom Swing panel that renders synchronized ECG (mV) and accelerometer
+     * Signal Vector Magnitude (SVM, in g) waveforms for an analyzed telemetry session.
+     */
     private static class SignalChartPanel extends JPanel {
 
         private List<SignalProcessor.ProcessedSample> samples =
@@ -1046,7 +1059,12 @@ public class DoctorGUI extends JFrame {
     }
 
     // -------------------- MAIN --------------------
-
+    /**
+     * Launches the Doctor Clinical Dashboard on the Swing Event Dispatch Thread
+     * and loads the default patient's records.
+     *
+     * @param args command-line arguments (not used)
+     */
     public static void main(String[] args) {
 
         SwingUtilities.invokeLater(() -> {

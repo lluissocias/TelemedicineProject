@@ -10,7 +10,13 @@ import javax.swing.border.LineBorder;
 import java.awt.*;
 import java.awt.event.WindowAdapter;
 import java.awt.event.WindowEvent;
-
+/**
+ * Swing-based patient portal for the NeuroMonitor epilepsy telemonitoring platform.
+ * <p>
+ * Provides numeric patient authentication, a daily symptom diary form, live ECG
+ * and accelerometer (SVM) waveform plotting, BITalino/simulated acquisition controls,
+ * and real-time emergency alert and false-alarm cancellation workflows.
+ */
 public class PatientGUI extends JFrame {
 
     // ---------------- COLORS ----------------
@@ -79,7 +85,10 @@ public class PatientGUI extends JFrame {
     private int elapsedSeconds = 0;
 
     // ---------------- CONSTRUCTOR ----------------
-
+    /**
+     * Initializes the patient portal window, binds it to a {@link PatientLogic}
+     * controller, builds the login and portal cards, and displays the authentication screen.
+     */
     public PatientGUI() {
 
         super("NeuroMonitor - Patient Telemonitoring Portal");
@@ -1021,7 +1030,14 @@ public class PatientGUI extends JFrame {
     }
 
     // ---------------- LOGIC CALLBACKS ----------------
-
+    /**
+     * Updates the UI when a telemetry recording session begins, resetting the
+     * live chart and timer and locking mode selection controls.
+     *
+     * @param modeLabel         human-readable acquisition source label
+     * @param sessionId         identifier of the newly started session
+     * @param seizureSimulation {@code true} if running in simulated seizure mode
+     */
     public void onRecordingStarted(
             String modeLabel,
             String sessionId,
@@ -1054,7 +1070,13 @@ public class PatientGUI extends JFrame {
             recordingTimer.start();
         });
     }
-
+    /**
+     * Refreshes the elapsed recording timer and enables the stop button once
+     * the minimum analysis window has been reached.
+     *
+     * @param seconds        elapsed recording time in seconds
+     * @param minimumSeconds minimum required recording duration in seconds
+     */
     public void onRecordingTimeUpdated(
             int seconds,
             int minimumSeconds) {
@@ -1090,7 +1112,12 @@ public class PatientGUI extends JFrame {
             }
         });
     }
-
+    /**
+     * Restores portal controls and notifies the patient after a telemetry
+     * session stops and is saved on the hospital server.
+     *
+     * @param sessionId identifier of the saved session
+     */
     public void onRecordingStopped(String sessionId) {
 
         runOnEDT(() -> {
@@ -1115,7 +1142,12 @@ public class PatientGUI extends JFrame {
             );
         });
     }
-
+    /**
+     * Notifies the patient that the session was automatically stopped and saved
+     * upon reaching the maximum allowed recording duration.
+     *
+     * @param maxSeconds maximum recording duration in seconds
+     */
     public void onMaximumRecordingTimeReached(int maxSeconds) {
 
         runOnEDT(() -> {
@@ -1136,7 +1168,13 @@ public class PatientGUI extends JFrame {
             );
         });
     }
-
+    /**
+     * Alerts the patient on the UI when an automatic seizure emergency dispatch
+     * is triggered and activates the false-alarm cancellation button.
+     *
+     * @param bpm            estimated heart rate in beats per minute
+     * @param movementStdDev standard deviation of the Signal Vector Magnitude in g
+     */
     public void onEmergencyDetected(
             double bpm,
             double movementStdDev) {
@@ -1166,7 +1204,12 @@ public class PatientGUI extends JFrame {
             );
         });
     }
-
+    /**
+     * Updates the UI after the patient cancels a false emergency alarm and
+     * resumes normal monitoring.
+     *
+     * @param cancelTime formatted timestamp of the cancellation
+     */
     public void onFalseAlarmCancelled(String cancelTime) {
 
         runOnEDT(() -> {
@@ -1187,7 +1230,12 @@ public class PatientGUI extends JFrame {
             );
         });
     }
-
+    /**
+     * Stops the recording timer, re-enables controls, and displays an error
+     * banner when biosignal acquisition or streaming fails.
+     *
+     * @param message error description to display to the patient
+     */
     public void onAcquisitionError(String message) {
 
         runOnEDT(() -> {
@@ -1208,7 +1256,10 @@ public class PatientGUI extends JFrame {
             );
         });
     }
-
+    /**
+     * Restores controls and warns the patient when no paired BITalino
+     * Bluetooth device can be discovered.
+     */
     public void onBitalinoNotFound() {
         runOnEDT(() -> {
             recordingTimer.stop();
@@ -1222,7 +1273,11 @@ public class PatientGUI extends JFrame {
                     "WARN", false);
         });
     }
-
+    /**
+     * Appends a newly processed biosignal sample to the real-time chart panel.
+     *
+     * @param sample processed ECG and accelerometer sample
+     */
     public void addLiveSample(
             SignalProcessor.ProcessedSample sample) {
 
@@ -1232,7 +1287,13 @@ public class PatientGUI extends JFrame {
     }
 
     // ---------------- NOTIFICATION BANNER ----------------
-
+    /**
+     * Displays a styled notification banner at the top of the portal screen.
+     *
+     * @param message  text to show in the banner
+     * @param type     severity level ({@code "INFO"}, {@code "WARN"}, or {@code "ERROR"})
+     * @param autoHide {@code true} to automatically dismiss the banner after 5 seconds
+     */
     public void showPatientBanner(
             String message,
             String type,
@@ -1423,7 +1484,10 @@ public class PatientGUI extends JFrame {
     }
 
     // ---------------- LIVE SIGNAL CHART ----------------
-
+    /**
+     * Custom Swing panel that plots a rolling window of live ECG (mV) and
+     * accelerometer Signal Vector Magnitude (SVM, in g) samples during recording.
+     */
     private static class LiveSignalChartPanel extends JPanel {
 
         private final java.util.List<SignalProcessor.ProcessedSample> buffer =
@@ -1595,7 +1659,11 @@ public class PatientGUI extends JFrame {
     }
 
     // ---------------- MAIN ----------------
-
+    /**
+     * Launches the Patient Telemonitoring Portal on the Swing Event Dispatch Thread.
+     *
+     * @param args command-line arguments (not used)
+     */
     public static void main(String[] args) {
 
         SwingUtilities.invokeLater(() ->
