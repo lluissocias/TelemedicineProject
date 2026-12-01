@@ -26,6 +26,11 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicReference;
 
+/**
+ * Manages the business logic, biosignal acquisition, real-time sliding-window
+ * seizure detection, and TCP communication for the patient telemedicine portal.
+ * Supports both real BITalino hardware streaming and synthetic signal simulation.
+ */
 public class PatientLogic {
 
     private static final String SERVER_HOST = ConfigLoader.getServerHost();
@@ -57,11 +62,24 @@ public class PatientLogic {
 
     private final PatientGUI gui;
 
+    /**
+     * Creates a new {@code PatientLogic} controller bound to the given GUI view.
+     *
+     * @param gui patient portal graphical interface used for status callbacks
+     */
     public PatientLogic(PatientGUI gui) {
         this.gui = gui;
     }
 
     // ---------------- SOCKET & SANITIZATION HELPERS ----------------
+
+    /**
+     * Opens a TCP socket connected to the configured hospital server with
+     * connection and read timeouts applied.
+     *
+     * @return connected and configured {@link Socket}
+     * @throws IOException if the connection fails or times out
+     */
 
     private Socket openConfiguredSocket() throws IOException {
         Socket socket = new Socket();
@@ -69,6 +87,13 @@ public class PatientLogic {
         socket.setSoTimeout(READ_TIMEOUT_MS);
         return socket;
     }
+    /**
+     * Sanitizes free-text input to prevent protocol delimiter collisions by
+     * replacing semicolons with commas and collapsing line breaks into spaces.
+     *
+     * @param text raw input text, possibly {@code null}
+     * @return sanitized, trimmed string (never {@code null})
+     */
 
     private static String sanitize(String text) {
         if (text == null) {
@@ -78,7 +103,12 @@ public class PatientLogic {
     }
 
     // ---------------- PATIENT LOGIN ----------------
-
+    /**
+     * Validates a numeric patient ID and assigns it in canonical {@code PATIENT_XX} format.
+     *
+     * @param rawId raw numeric string entered by the patient
+     * @return {@code true} if the ID is a valid non-negative integer; {@code false} otherwise
+     */
     public boolean login(String rawId) {
         if (rawId == null || !rawId.trim().matches("\\d+")) {
             return false;
@@ -94,19 +124,34 @@ public class PatientLogic {
         assignedPatientId = String.format("PATIENT_%02d", num);
         return true;
     }
+    /**
+     * Returns the currently assigned canonical patient identifier.
+     *
+     * @return patient ID string (e.g., {@code "PATIENT_01"})
+     */
 
     public String getAssignedPatientId() {
         return assignedPatientId;
     }
 
     // ---------------- DATE AND TIME ----------------
-
+    /**
+     * Returns the current local timestamp formatted as {@code yyyy-MM-dd HH:mm:ss}.
+     *
+     * @return formatted date-time string
+     */
     private static String getFormattedDateTime() {
         return LocalDateTime.now().format(DATE_FORMATTER);
     }
 
     // ---------------- SERVER COMMUNICATION ----------------
-
+    /**
+     * Transmits a single-line protocol message to the hospital server, waits for
+     * an acknowledgement, and updates the GUI banner on symptom diary or network errors.
+     *
+     * @param message formatted protocol command
+     * @return {@code true} if the server responded with an {@code ACK_} prefix; {@code false} otherwise
+     */
     private boolean sendSingleMessageToServer(String message) {
         try (Socket socket = openConfiguredSocket();
              PrintWriter out = new PrintWriter(
@@ -150,7 +195,14 @@ public class PatientLogic {
     }
 
     // ---------------- SYMPTOM DIARY ----------------
-
+    /**
+     * Formats and asynchronously transmits a daily symptom diary entry to the hospital server.
+     *
+     * @param aura   {@code true} if the patient experienced a pre-ictal aura
+     * @param sleep  hours of sleep recorded
+     * @param stress self-reported stress level
+     * @param notes  optional free-text notes (defaults to {@code "None"} if blank)
+     */
     public void sendSymptoms(
             boolean aura,
             double sleep,
@@ -179,7 +231,11 @@ public class PatientLogic {
     }
 
     // ---------------- RECORDING CONTROL ----------------
-
+    /**
+     * Indicates whether a telemetry recording session is currently active.
+     *
+     * @return {@code true} if recording is in progress
+     */
     public boolean isRecording() {
         return isRecording;
     }
@@ -195,6 +251,13 @@ public class PatientLogic {
     public int getMaxRecordingSeconds() {
         return MAX_RECORDING_SECONDS;
     }
+    /**
+     * Starts a new telemetry recording session on a background thread using either
+     * a physical BITalino device or the built-in biosignal simulator.
+     *
+     * @param seizureSimulation {@code true} to simulate seizure patterns (ignored if {@code useBitalino} is {@code true})
+     * @param useBitalino       {@code true} to acquire from real BITalino hardware; {@code false} for simulation
+     */
 
     public void startRecording(boolean seizureSimulation, boolean useBitalino) {
         if (isRecording) {
@@ -223,7 +286,10 @@ public class PatientLogic {
         }, "AcquisitionThread");
         acquisitionThread.start();
     }
-
+    /**
+     * Increments the elapsed session timer by one second and automatically stops
+     * recording once {@link #MAX_RECORDING_SECONDS} is reached.
+     */
     public void updateElapsedTime() {
         if (!isRecording) {
             return;
@@ -242,7 +308,11 @@ public class PatientLogic {
     }
 
     // ---------------- FALSE ALARM CANCELLATION ----------------
-
+    /**
+     * Cancels an active emergency alert as a false alarm, applies a 10-second
+     * cooldown to prevent immediate re-triggering, and logs a patient self-report
+     * clinical note on the server.
+     */
     public void cancelFalseAlarm() {
         if (!emergencyDispatched) {
             return;
@@ -271,7 +341,18 @@ public class PatientLogic {
     }
 
     // ---------------- SEIZURE DETECTION ----------------
-
+    /**
+     * Evaluates the current sliding window of biosignal samples and dispatches
+     * an emergency alert if the seizure risk level reaches {@code HIGH}.
+     *
+     * @param window             rolling buffer of recent processed samples
+     * @param requiredWindowSize minimum number of samples required before evaluation
+     * @param patientId          canonical patient identifier
+     * @param sessionId          active session identifier
+     * @param out                socket writer for transmitting emergency alerts
+     * @param in                 socket reader for receiving server acknowledgements
+     * @throws IOException if dispatching the emergency alert fails
+     */
     private void evaluateSlidingWindow(
             LinkedList<SignalProcessor.ProcessedSample> window,
             int requiredWindowSize,
@@ -293,7 +374,17 @@ public class PatientLogic {
             triggerEmergencyAlert(patientId, sessionId, liveReport, out, in);
         }
     }
-
+    /**
+     * Sends an {@code EMERGENCY} protocol alert to the hospital server and notifies
+     * the GUI on the Swing Event Dispatch Thread.
+     *
+     * @param patientId  canonical patient identifier
+     * @param sessionId  active session identifier
+     * @param liveReport seizure report that triggered the alert
+     * @param out        socket writer
+     * @param in         socket reader
+     * @throws IOException if the server does not acknowledge the emergency alert
+     */
     private void triggerEmergencyAlert(
             String patientId,
             String sessionId,
@@ -328,7 +419,14 @@ public class PatientLogic {
     }
 
     // ---------------- SIMULATED ACQUISITION ----------------
-
+    /**
+     * Runs a 50 Hz synthetic ECG and accelerometer acquisition loop, streaming
+     * samples to the server and performing live sliding-window seizure analysis.
+     *
+     * @param patientId   canonical patient identifier
+     * @param sessionId   generated session identifier
+     * @param seizureMode {@code true} to synthesize tachycardia and 5 Hz tremor; {@code false} for normal baseline
+     */
     private void runSimulatedAcquisition(
             String patientId,
             String sessionId,
@@ -444,7 +542,14 @@ public class PatientLogic {
     }
 
     // ---------------- REAL BITALINO ACQUISITION ----------------
-
+    /**
+     * Discovers and connects to a physical BITalino board, streams live ECG (A2)
+     * and accelerometer (A5) frames to the hospital server, and performs real-time
+     * sliding-window seizure detection.
+     *
+     * @param patientId canonical patient identifier
+     * @param sessionId generated session identifier
+     */
     private synchronized void closeActiveBitalino() {
         if (activeBitalino != null) {
             try {
@@ -651,7 +756,13 @@ public class PatientLogic {
     }
 
     // ---------------- APPLICATION EXIT ----------------
-
+    /**
+     * Stops any ongoing acquisition, waits briefly for the acquisition thread to finish,
+     * sends a {@code LOGOUT} notification to the server, and invokes the completion callback
+     * on the Swing Event Dispatch Thread.
+     *
+     * @param onFinished  optional callback  executed once logout completes
+     */
     public void logoutAsync(Runnable onFinished) {
         new Thread(() -> {
             isRecording = false;
