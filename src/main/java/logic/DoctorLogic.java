@@ -21,6 +21,11 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+/**
+ * Encapsulates the business logic and TCP client communication for the doctor
+ * telemedicine portal, including patient record retrieval, emergency alert polling,
+ * clinical annotations, biosignal session analysis, and PDF report export.
+ */
 
 public class DoctorLogic {
 
@@ -31,19 +36,31 @@ public class DoctorLogic {
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
     // -------------------- MODELOS DE DATOS --------------------
-
+    /**
+     * Container holding a patient's symptom journal entries and recorded telemetry sessions.
+     */
     public static class PatientData {
         public final List<String[]> journals = new ArrayList<>();
         public final List<String[]> sessions = new ArrayList<>();
     }
-
+    /**
+     * Immutable representation of an unacknowledged seizure emergency alert retrieved from the server.
+     */
     public static class EmergencyAlert {
         public final String patientId;
         public final String sessionId;
         public final String alertTime;
         public final double bpm;
         public final double svm;
-
+        /**
+         * Creates a new emergency alert record.
+         *
+         * @param patientId identifier of the affected patient
+         * @param sessionId identifier of the active telemetry session
+         * @param alertTime timestamp when the alert was triggered
+         * @param bpm       estimated heart rate in beats per minute
+         * @param svm       standard deviation of the Signal Vector Magnitude in g
+         */
         public EmergencyAlert(String patientId, String sessionId,
                               String alertTime, double bpm, double svm) {
             this.patientId = patientId;
@@ -52,7 +69,10 @@ public class DoctorLogic {
             this.bpm = bpm;
             this.svm = svm;
         }
-    }
+    }/**
+     * Aggregates the processed biosignal samples, automated seizure analysis report,
+     * and attending physician annotations for a single telemetry session.
+     */
 
     public static class SessionAnalysis {
         public final String patientId;
@@ -61,6 +81,15 @@ public class DoctorLogic {
         public final SignalProcessor.SeizureReport report;
         public final List<String> clinicalNotes;
 
+        /**
+         * Creates a new session analysis bundle.
+         *
+         * @param patientId     patient identifier
+         * @param sessionId     telemetry session identifier
+         * @param samples       processed biosignal samples for the session
+         * @param report        automated clinical seizure report
+         * @param clinicalNotes chronological list of doctor annotations
+         */
         public SessionAnalysis(String patientId, String sessionId,
                                List<SignalProcessor.ProcessedSample> samples,
                                SignalProcessor.SeizureReport report,
@@ -72,6 +101,12 @@ public class DoctorLogic {
             this.clinicalNotes = clinicalNotes;
         }
 
+        /**
+         * Builds a formatted plain-text summary combining the automated seizure report
+         * and all recorded clinical annotations.
+         *
+         * @return complete clinical report text
+         */
         public String getReportText() {
             StringBuilder text = new StringBuilder();
             text.append("Patient: ").append(patientId)
@@ -92,7 +127,14 @@ public class DoctorLogic {
     }
 
     // -------------------- COMUNICACIÓN TCP --------------------
-
+    /**
+     * Sends a single protocol command to the hospital server over TCP and collects the response lines.
+     *
+     * @param command   protocol command string to transmit
+     * @param endMarker expected multi-line terminator token, or {@code null} for single-line replies
+     * @return list of response lines received from the server (excluding {@code endMarker})
+     * @throws Exception if a network error, timeout, or server protocol error occurs
+     */
     private List<String> sendNetworkQuery(String command, String endMarker) throws Exception {
         List<String> lines = new ArrayList<>();
 
@@ -129,13 +171,24 @@ public class DoctorLogic {
         }
         return lines;
     }
-
+    /**
+     * Returns the configured hospital server address in {@code host:port} format.
+     *
+     * @return server host and port string
+     */
     public String getServerAddress() {
         return SERVER_HOST + ":" + SERVER_PORT;
     }
 
     // -------------------- VALIDACIÓN --------------------
-
+    /**
+     * Validates a raw numeric patient identifier and formats it into the canonical
+     * {@code PATIENT_XX} protocol identifier.
+     *
+     * @param rawId raw user input containing only digits
+     * @return formatted patient ID (e.g., {@code "PATIENT_05"})
+     * @throws IllegalArgumentException if {@code rawId} is {@code null} or contains non-numeric characters
+     */
     public String validatePatientId(String rawId) {
         if (rawId == null || !rawId.trim().matches("\\d+")) {
             throw new IllegalArgumentException(
@@ -147,7 +200,13 @@ public class DoctorLogic {
     }
 
     // -------------------- CONSULTA DE PACIENTES --------------------
-
+    /**
+     * Fetches all symptom journal entries and telemetry sessions for the specified patient.
+     *
+     * @param patientId canonical patient identifier
+     * @return {@link PatientData} populated with journals and sessions
+     * @throws Exception if communication with the server fails
+     */
     public PatientData loadPatientData(String patientId) throws Exception {
         PatientData data = new PatientData();
 
@@ -185,7 +244,12 @@ public class DoctorLogic {
     }
 
     // -------------------- MONITORIZACIÓN DE EMERGENCIAS --------------------
-
+    /**
+     * Polls the hospital server for the oldest unacknowledged emergency seizure alert.
+     *
+     * @return an {@link EmergencyAlert} if one is pending, or {@code null} if no alerts exist
+     * @throws Exception if communication with the server fails
+     */
     public EmergencyAlert pollEmergency() throws Exception {
         List<String> reply = sendNetworkQuery("POLL_ALERT", null);
 
@@ -209,7 +273,15 @@ public class DoctorLogic {
     }
 
     // -------------------- ANOTACIONES CLÍNICAS --------------------
-
+    /**
+     * Sanitizes and transmits a new doctor clinical annotation to the server for a given session.
+     *
+     * @param patientId canonical patient identifier
+     * @param sessionId telemetry session identifier
+     * @param comment   non-empty clinical comment text
+     * @throws IllegalArgumentException if {@code comment} is {@code null} or blank
+     * @throws Exception                if the server rejects the note or a network error occurs
+     */
     public void addClinicalAnnotation(String patientId, String sessionId, String comment) throws Exception {
         if (comment == null || comment.trim().isEmpty()) {
             throw new IllegalArgumentException("La anotación clínica no puede estar vacía.");
@@ -226,8 +298,18 @@ public class DoctorLogic {
         }
     }
 
-    // -------------------- ANÁLISIS DE SESIONES --------------------
+// -------------------- SESSION ANALYSIS --------------------
 
+    /**
+     * Downloads raw biosignals and clinical notes for a session, converts readings
+     * to physical units, and executes automated seizure risk analysis.
+     *
+     * @param patientId canonical patient identifier
+     * @param sessionId telemetry session identifier
+     * @return {@link SessionAnalysis} containing samples, report, and notes,
+     *         or {@code null} if the session has no recorded samples
+     * @throws Exception if communication with the server fails
+     */
     public SessionAnalysis analyzeSession(String patientId, String sessionId)
             throws Exception {
 
@@ -284,7 +366,17 @@ public class DoctorLogic {
     }
 
     // -------------------- EXPORTACIÓN DEL INFORME PDF --------------------
-
+    /**
+     * Exports a formatted clinical telemetry report to a standalone PDF file.
+     * Automatically appends the {@code .pdf} extension if not already present.
+     *
+     * @param file       destination file chosen by the user
+     * @param patientId  canonical patient identifier
+     * @param riskStatus classified seizure risk level
+     * @param reportText full clinical report body
+     * @throws IllegalArgumentException if {@code file} is {@code null} or {@code reportText} is empty
+     * @throws Exception                if writing the PDF file fails
+     */
     public void exportClinicalReport(File file, String patientId,
                                      String riskStatus, String reportText)
             throws Exception {
@@ -319,7 +411,13 @@ public class DoctorLogic {
 
         writeSimplePdf(outputFile, lines);
     }
-
+    /**
+     * Generates a minimal single-page PDF 1.4 document directly without external PDF libraries.
+     *
+     * @param file  destination PDF file
+     * @param lines text lines to render sequentially on the page
+     * @throws Exception if an I/O error occurs while writing the file
+     */
     private void writeSimplePdf(File file, List<String> lines)
             throws Exception {
 
@@ -411,7 +509,13 @@ public class DoctorLogic {
             out.write(buffer.toByteArray());
         }
     }
-
+    /**
+     * Writes an ISO-8859-1 encoded string into the PDF byte buffer.
+     *
+     * @param buffer target byte stream
+     * @param value  string to encode and append
+     * @throws Exception if encoding or writing fails
+     */
     private void writePdfString(ByteArrayOutputStream buffer, String value)
             throws Exception {
         buffer.write(value.getBytes("ISO-8859-1"));
