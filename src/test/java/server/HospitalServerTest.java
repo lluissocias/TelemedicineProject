@@ -27,7 +27,7 @@ class HospitalServerTest {
 
     @BeforeAll
     static void startServer() throws Exception {
-        // Aseguramos que running = true por si se re-ejecuta en la misma JVM
+        // Ensures running = true in case it is re-executed within the same JVM
         Field runningField = HospitalServer.class.getDeclaredField("running");
         runningField.setAccessible(true);
         runningField.set(null, true);
@@ -36,7 +36,7 @@ class HospitalServerTest {
         serverThread.setDaemon(true);
         serverThread.start();
 
-        // Esperamos a que el puerto esté escuchando (máx. 3 segundos)
+        // Wait until the port is listening (max 3 seconds)
         int port = ConfigLoader.getServerPort();
         boolean ready = false;
         for (int i = 0; i < 30; i++) {
@@ -52,7 +52,7 @@ class HospitalServerTest {
 
     @AfterAll
     static void stopServerAndCleanupDb() throws Exception {
-        // 1. Cierre limpio del servidor
+        // 1. Clean the server shutdown
         Field runningField = HospitalServer.class.getDeclaredField("running");
         runningField.setAccessible(true);
         runningField.set(null, false);
@@ -67,7 +67,7 @@ class HospitalServerTest {
             serverThread.join(2000);
         }
 
-        // 2. Limpieza de los datos de prueba en hospital.db
+        // 2. Clean up test data in hospital.db
         try (Connection conn = DatabaseManager.connect()) {
             deleteBy(conn, "DELETE FROM biosignals WHERE session_id = ?", TEST_SESSION);
             deleteBy(conn, "DELETE FROM clinical_notes WHERE session_id = ?", TEST_SESSION);
@@ -84,7 +84,7 @@ class HospitalServerTest {
         }
     }
 
-    // --- Helper de comunicación TCP ---
+    // --- TCP Communication Helper ---
 
     private List<String> sendCommand(String command, String endMarker) throws Exception {
         List<String> lines = new ArrayList<>();
@@ -112,7 +112,7 @@ class HospitalServerTest {
         return lines;
     }
 
-    // --- 1. Comandos inválidos y desconocidos ---
+    // --- 1. Invalid and Unknown Commands ---
 
     @Test
     void testUnknownAndMalformedCommands() throws Exception {
@@ -121,7 +121,7 @@ class HospitalServerTest {
         assertEquals("ERR_INVALID_DATA", sendCommand("DATA;short", null).get(0));
     }
 
-    // --- 2. Diario de síntomas ---
+    // --- 2. Symptom Diary ---
 
     @Test
     void testSymptomsAndGetJournals() throws Exception {
@@ -136,7 +136,7 @@ class HospitalServerTest {
         assertTrue(rows.get(0).contains("2026-11-30 12:00:00;1;7.5;4;Test note"));
     }
 
-    // --- 3. Ciclo completo de sesión y bioseñales ---
+    // --- 3. Full Session and Biosignal Lifecycle ---
 
     @Test
     void testSessionLifecycleAndSignals() throws Exception {
@@ -157,7 +157,7 @@ class HospitalServerTest {
         assertEquals("SIGNAL_ROW;20;512;512;616;700", signals.get(0));
     }
 
-    // --- 4. Alertas de emergencia ---
+    // --- 4. Emercency Alerts ---
 
     @Test
     void testEmergencyAndPollAlert() throws Exception {
@@ -171,7 +171,7 @@ class HospitalServerTest {
         assertTrue(poll.startsWith("ALERT_FOUND;"));
     }
 
-    // --- 5. Anotaciones clínicas y logout ---
+    // --- 5. Clinical Annotations and Logout ---
 
     @Test
     void testClinicalNotesAndLogout() throws Exception {
