@@ -470,10 +470,7 @@ public class PatientLogic {
             rawPort = configuredPort;
         }
 
-        boolean isWindows = System.getProperty("os.name").toLowerCase(Locale.ROOT).contains("win");
-        return (isWindows || rawPort.startsWith("/dev/") || rawPort.contains(":"))
-                ? rawPort
-                : "/dev/" + rawPort;
+        return BITalino.normalizePortPath(rawPort);
     }
 
     private void runRealBitalinoAcquisition(
@@ -661,7 +658,8 @@ public class PatientLogic {
             Thread t = acquisitionThread;
             if (t != null && t.isAlive()) {
                 try {
-                    t.join(2500);
+                    // Dar tiempo suficiente a que termine read(10), END_SESSION y stop()
+                    t.join(6000);
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();
                 }

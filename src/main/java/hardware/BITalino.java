@@ -6,6 +6,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
 import java.nio.charset.StandardCharsets;
+import java.util.LinkedHashSet;
+import java.util.Locale;
+import java.util.Set;
 import java.util.Vector;
 import java.util.regex.Pattern;
 
@@ -20,7 +23,8 @@ public class BITalino {
     private Thread shutdownHook;
 
     private static volatile long lastClosedAtMs = 0L;
-    private static final Pattern BITALINO_TTY = Pattern.compile("^(\\/dev\\/)?(tty|cu)\\.BITalino.*");
+    private static final Pattern BITALINO_MAC_PORT =
+            Pattern.compile("^(/dev/)?(tty|cu)\\.BITalino.*", Pattern.CASE_INSENSITIVE);
 
     public BITalino() {
         number_bytes = 0;
@@ -33,25 +37,85 @@ public class BITalino {
         shutdownHook = null;
     }
 
+    private static boolean isWindows() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("win");
+    }
+
+    private static boolean isMac() {
+        return System.getProperty("os.name", "").toLowerCase(Locale.ROOT).contains("mac");
+    }
+
+    /**
+     * Normaliza la ruta del puerto según el SO:
+     * - macOS: fuerza siempre /dev/cu.* (nunca /dev/tty.*) para evitar bloqueos en bluetoothd.
+     * - Windows: mantiene COMx limpio sin prefijo /dev/.
+     */
+    public static String normalizePortPath(String portPath) {
+        if (portPath == null) {
+            return null;
+        }
+        String p = portPath.trim();
+        if (p.isEmpty()) {
+            return p;
+        }
+        if (isWindows()) {
+            if (p.startsWith("/dev/")) {
+                p = p.substring("/dev/".length());
+            }
+            return p;
+        }
+        if (isMac()) {
+            if (p.startsWith("/dev/tty.")) {
+                p = "/dev/cu." + p.substring("/dev/tty.".length());
+            } else if (p.startsWith("tty.")) {
+                p = "cu." + p.substring("tty.".length());
+            }
+            return p.startsWith("/") ? p : "/dev/" + p;
+        }
+        return (p.startsWith("/") || p.contains(":")) ? p : "/dev/" + p;
+    }
+
     public synchronized boolean isConnected() {
         return serialPort != null && serialPort.isOpen() && iStream != null && oStream != null;
     }
 
     public Vector<String> findDevices() {
-        Vector<String> ports = new Vector<>();
+        Set<String> prioritizedPorts = new LinkedHashSet<>();
+        boolean win = isWindows();
+        boolean mac = isMac();
+
         for (SerialPort p : SerialPort.getCommPorts()) {
             String sys = p.getSystemPortName();
             String desc = p.getDescriptivePortName();
-            boolean looksLikeBitalino = (sys != null && BITALINO_TTY.matcher(sys).matches()) ||
-                    (desc != null && desc.toLowerCase().contains("bitalino"));
-            if (looksLikeBitalino) {
-                ports.add(sys != null ? sys : desc);
+            String descLower = (desc != null) ? desc.toLowerCase(Locale.ROOT) : "";
+
+            if (mac) {
+                boolean looksLikeBitalino =
+                        (sys != null && BITALINO_MAC_PORT.matcher(sys).matches())
+                                || descLower.contains("bitalino");
+                if (looksLikeBitalino && sys != null) {
+                    // En macOS convertir siempre tty.* -> cu.* y deduplicar
+                    prioritizedPorts.add(normalizePortPath(sys));
+                }
+            } else if (win) {
+                boolean looksLikeBitalino =
+                        descLower.contains("bitalino") || descLower.contains("bluetooth");
+                if (looksLikeBitalino && sys != null) {
+                    prioritizedPorts.add(sys);
+                }
+            } else {
+                boolean looksLikeBitalino =
+                        (sys != null && sys.toLowerCase(Locale.ROOT).contains("bitalino"))
+                                || descLower.contains("bitalino");
+                if (looksLikeBitalino) {
+                    prioritizedPorts.add(sys != null ? sys : desc);
+                }
             }
         }
-        return ports;
+        return new Vector<>(prioritizedPorts);
     }
 
-    public void open(String portPath, int samplingRate) throws BITalinoException {
+    public synchronized void open(String portPath, int samplingRate) throws BITalinoException {
         int rateCode;
         switch (samplingRate) {
             case 1000: rateCode = 0x3; break;
@@ -62,42 +126,59 @@ public class BITalino {
                 throw new BITalinoException(BITalinoErrorTypes.SAMPLING_RATE_NOT_DEFINED);
         }
         samplingRateByte = (rateCode << 6) | 0x03;
-        currentPortPath = portPath;
+        currentPortPath = normalizePortPath(portPath);
 
+        long minCooldownMs = isMac() ? 2000L : 1000L;
         long sinceLastClose = System.currentTimeMillis() - lastClosedAtMs;
-        if (sinceLastClose < 1500) {
+        if (sinceLastClose < minCooldownMs) {
             try {
-                Thread.sleep(1500 - sinceLastClose);
-            } catch (InterruptedException ignored) {}
+                Thread.sleep(minCooldownMs - sinceLastClose);
+            } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new BITalinoException(BITalinoErrorTypes.BT_DEVICE_NOT_CONNECTED);
+            }
         }
 
-        // En macOS, tras reiniciar la app, bluetoothd puede requerir un ciclo close/open para despertar RFCOMM
         final int maxOpenCycles = 3;
         Exception lastError = null;
 
         for (int cycle = 1; cycle <= maxOpenCycles; cycle++) {
+            if (Thread.currentThread().isInterrupted()) {
+                break;
+            }
             try {
-                openPhysicalPort(portPath);
+                openPhysicalPort(currentPortPath);
 
                 // Esperar negociación inicial RFCOMM
-                Thread.sleep(2500);
+                Thread.sleep(isMac() ? 2200 : 1500);
 
-                // Probar tráfico bidireccional pidiendo versión de firmware (0x07) en modo Idle (0x00)
                 if (probeRfcommHandshake()) {
                     drainInputBuffer();
                     write(samplingRateByte);
                     return;
                 }
 
-                System.out.println("[BITALINO] Enlace RFCOMM dormido tras abrir (ciclo " + cycle + "/" + maxOpenCycles + "), reiniciando puerto serie...");
+                System.out.println("[BITALINO] Enlace RFCOMM dormido tras abrir (ciclo "
+                        + cycle + "/" + maxOpenCycles + "), reiniciando puerto serie...");
                 closePhysicalPortOnly();
-                Thread.sleep(1500);
+                Thread.sleep(isMac() ? 2500 : 1200);
 
+            } catch (InterruptedException ie) {
+                Thread.currentThread().interrupt();
+                lastError = ie;
+                closePhysicalPortOnly();
+                break;
             } catch (Exception e) {
                 lastError = e;
-                System.err.println("[BITALINO DEBUG] Fallo en ciclo open() " + cycle + ": " + e.getClass().getSimpleName() + " - " + e.getMessage());
+                System.err.println("[BITALINO DEBUG] Fallo en ciclo open() " + cycle + ": "
+                        + e.getClass().getSimpleName() + " - " + e.getMessage());
                 closePhysicalPortOnly();
-                try { Thread.sleep(1000); } catch (InterruptedException ignored) {}
+                try {
+                    Thread.sleep(isMac() ? 2000 : 1000);
+                } catch (InterruptedException ie) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
             }
         }
 
@@ -112,40 +193,44 @@ public class BITalino {
         serialPort = SerialPort.getCommPort(portPath);
         serialPort.setComPortParameters(115200, 8, SerialPort.ONE_STOP_BIT, SerialPort.NO_PARITY);
         serialPort.setFlowControl(SerialPort.FLOW_CONTROL_DISABLED);
-        serialPort.setComPortTimeouts(SerialPort.TIMEOUT_READ_BLOCKING, 5000, 0);
+        // Timeout acotado en lectura y escritura (2s) para que close() y logout nunca queden colgados
+        serialPort.setComPortTimeouts(SerialPort.TIMEOUT_READ_BLOCKING, 2000, 2000);
 
-        if (!serialPort.openPort()) {
+        if (!serialPort.openPort(200)) {
             throw new IOException("Failed to open port: " + portPath);
         }
 
-        serialPort.setDTR();
-        serialPort.setRTS();
-
-        registerShutdownHook();
+        // NO activar DTR/RTS: BITalino no usa control de flujo hardware y en macOS bloquea RFCOMM
+        serialPort.flushIOBuffers();
 
         iStream = serialPort.getInputStream();
         oStream = serialPort.getOutputStream();
+
+        registerShutdownHook();
     }
 
     private boolean probeRfcommHandshake() {
         try {
-            if (oStream == null || iStream == null) return false;
+            if (oStream == null || iStream == null || serialPort == null) {
+                return false;
+            }
 
+            // Enviar Idle (0x00) dos veces para sacar la placa de adquisición si quedó abierta antes
+            for (int i = 0; i < 2; i++) {
+                drainInputBuffer();
+                oStream.write(0x00);
+                oStream.flush();
+                Thread.sleep(150);
+            }
             drainInputBuffer();
 
-            // 1. Poner placa en modo Idle
-            oStream.write(0x00);
-            oStream.flush();
-            Thread.sleep(150);
-            drainInputBuffer();
-
-            // 2. Solicitar cadena de versión (0x07); si RFCOMM está activo, BITalino responde con texto ASCII
+            // Solicitar versión de firmware (0x07)
             oStream.write(0x07);
             oStream.flush();
 
-            long deadline = System.currentTimeMillis() + 1200;
+            long deadline = System.currentTimeMillis() + 1500;
             while (System.currentTimeMillis() < deadline) {
-                int avail = iStream.available();
+                int avail = Math.max(iStream.available(), serialPort.bytesAvailable());
                 if (avail > 0) {
                     byte[] resp = new byte[Math.min(avail, 64)];
                     int n = iStream.read(resp, 0, resp.length);
@@ -163,7 +248,14 @@ public class BITalino {
 
     private void closePhysicalPortOnly() {
         try {
+            if (oStream != null) {
+                try { oStream.close(); } catch (Exception ignored) {}
+            }
+            if (iStream != null) {
+                try { iStream.close(); } catch (Exception ignored) {}
+            }
             if (serialPort != null && serialPort.isOpen()) {
+                try { serialPort.flushIOBuffers(); } catch (Exception ignored) {}
                 serialPort.closePort();
                 lastClosedAtMs = System.currentTimeMillis();
             }
@@ -175,7 +267,7 @@ public class BITalino {
         }
     }
 
-    public void start(int[] anChannels) throws BITalinoException {
+    public synchronized void start(int[] anChannels) throws BITalinoException {
         analogChannels = anChannels;
         if (analogChannels.length > 6 || analogChannels.length == 0) {
             throw new BITalinoException(BITalinoErrorTypes.ANALOG_CHANNELS_NOT_VALID);
@@ -197,7 +289,7 @@ public class BITalino {
         }
 
         try {
-            if (oStream == null || iStream == null) {
+            if (oStream == null || iStream == null || serialPort == null) {
                 throw new IOException("Port streams not initialized");
             }
 
@@ -218,25 +310,29 @@ public class BITalino {
 
                 long waitDeadline = System.currentTimeMillis() + 1000;
                 while (System.currentTimeMillis() < waitDeadline) {
-                    if (iStream.available() >= number_bytes) {
+                    int avail = Math.max(iStream.available(), serialPort.bytesAvailable());
+                    if (avail >= number_bytes) {
                         System.out.println("[BITALINO] Transmisión confirmada en intento " + attempt);
                         return;
                     }
                     Thread.sleep(50);
                 }
 
-                System.out.println("[BITALINO] Sin respuesta en intento " + attempt + "/" + maxAttempts + ", reintentando arranque...");
+                System.out.println("[BITALINO] Sin respuesta en intento "
+                        + attempt + "/" + maxAttempts + ", reintentando arranque...");
             }
 
-            throw new IOException("BITalino no respondió tras " + maxAttempts + " intentos de inicio (enlace RFCOMM inactivo)");
+            throw new IOException("BITalino no respondió tras " + maxAttempts
+                    + " intentos de inicio (enlace RFCOMM inactivo)");
 
         } catch (Exception e) {
-            System.err.println("[BITALINO DEBUG] Error en start(): " + e.getClass().getSimpleName() + " - " + e.getMessage());
+            System.err.println("[BITALINO DEBUG] Error en start(): "
+                    + e.getClass().getSimpleName() + " - " + e.getMessage());
             throw new BITalinoException(BITalinoErrorTypes.LOST_COMMUNICATION);
         }
     }
 
-    public void stop() throws BITalinoException {
+    public synchronized void stop() throws BITalinoException {
         try {
             if (oStream == null) {
                 throw new IOException("Port not open");
@@ -257,26 +353,42 @@ public class BITalino {
 
     public synchronized void close() throws BITalinoException {
         unregisterShutdownHook();
+        boolean wasOpen = (serialPort != null && serialPort.isOpen());
         try {
-            if (serialPort != null && serialPort.isOpen()) {
+            if (wasOpen) {
+                // 1. Asegurar que la placa deje de transmitir antes de cerrar RFCOMM
                 if (oStream != null) {
-                    try {
-                        oStream.write(0x00);
-                        oStream.flush();
-                    } catch (Exception ignored) {}
+                    for (int i = 0; i < 2; i++) {
+                        try {
+                            oStream.write(0x00);
+                            oStream.flush();
+                        } catch (Exception ignored) {}
+                        try { Thread.sleep(150); } catch (InterruptedException ignored) {}
+                        drainInputBuffer();
+                    }
                 }
 
-                long drainDeadline = System.currentTimeMillis() + 250;
-                while (System.currentTimeMillis() < drainDeadline) {
-                    drainInputBuffer();
-                    try { Thread.sleep(25); } catch (InterruptedException ignored) {}
+                // 2. Vaciar buffers del sistema y cerrar explícitamente los streams
+                try { serialPort.flushIOBuffers(); } catch (Exception ignored) {}
+                if (oStream != null) {
+                    try { oStream.close(); } catch (Exception ignored) {}
+                }
+                if (iStream != null) {
+                    try { iStream.close(); } catch (Exception ignored) {}
                 }
 
+                // 3. Cerrar el puerto serie físico
                 serialPort.closePort();
                 lastClosedAtMs = System.currentTimeMillis();
+
+                // 4. En macOS dar margen a bluetoothd para liberar el canal RFCOMM antes de System.exit(0)
+                if (isMac()) {
+                    try { Thread.sleep(800); } catch (InterruptedException ignored) {}
+                }
             }
         } catch (Exception e) {
-            System.err.println("[BITALINO DEBUG] Error en close(): " + e.getClass().getSimpleName() + " - " + e.getMessage());
+            System.err.println("[BITALINO DEBUG] Error en close(): "
+                    + e.getClass().getSimpleName() + " - " + e.getMessage());
             throw new BITalinoException(BITalinoErrorTypes.BT_DEVICE_NOT_CONNECTED);
         } finally {
             serialPort = null;
@@ -327,7 +439,8 @@ public class BITalino {
             oStream.flush();
             Thread.sleep(250);
         } catch (Exception e) {
-            System.err.println("[BITALINO DEBUG] Error en write(" + data + "): " + e.getClass().getSimpleName() + " - " + e.getMessage());
+            System.err.println("[BITALINO DEBUG] Error en write(" + data + "): "
+                    + e.getClass().getSimpleName() + " - " + e.getMessage());
             throw new BITalinoException(BITalinoErrorTypes.LOST_COMMUNICATION);
         }
     }
@@ -360,20 +473,26 @@ public class BITalino {
 
     public Frame[] read(int nSamples) throws BITalinoException {
         try {
+            if (!isConnected()) {
+                throw new IOException("BITalino port is closed");
+            }
             Frame[] frames = new Frame[nSamples];
             byte[] buffer = new byte[number_bytes];
             for (int i = 0; i < nSamples; i++) {
                 int read = 0;
                 while (read < number_bytes) {
                     int r = iStream.read(buffer, read, number_bytes - read);
-                    if (r < 0) throw new IOException("EOF reached (Bluetooth link closed)");
+                    if (r <= 0) {
+                        throw new IOException("Timeout or EOF reached (Bluetooth link closed)");
+                    }
                     read += r;
                 }
                 frames[i] = decode(buffer)[0];
             }
             return frames;
         } catch (Exception e) {
-            System.err.println("[BITALINO DEBUG] Error en read(): " + e.getClass().getSimpleName() + " - " + e.getMessage());
+            System.err.println("[BITALINO DEBUG] Error en read(): "
+                    + e.getClass().getSimpleName() + " - " + e.getMessage());
             throw new BITalinoException(BITalinoErrorTypes.LOST_COMMUNICATION);
         }
     }
