@@ -52,7 +52,7 @@ public class PatientLogic {
     private volatile long alarmCooldownUntilMs = 0L;
     private volatile Thread acquisitionThread;
 
-    // Mantiene la sesión RFCOMM de BITalino abierta entre grabaciones para evitar el bloqueo de macOS
+    // Keeps the BITalino RFCOMM session open between recordings to avoid macOS lockups
     private BITalino activeBitalino = null;
 
     private String assignedPatientId = "PATIENT_01";
@@ -600,7 +600,7 @@ public class PatientLogic {
         try {
             int[] channels = new int[]{1, 4}; // A2 = ECG, A5 = ACC
 
-            // Si ya tenemos el enlace abierto de una grabación anterior, reutilizamos la conexión RFCOMM
+            // If we already have an open link from a previous recording, reuse the RFCOMM connection
             if (activeBitalino != null && activeBitalino.isConnected()) {
                 try {
                     System.out.println("[BITALINO] Reusing active Bluetooth connection at " + samplingHz + " Hz");
@@ -734,7 +734,7 @@ public class PatientLogic {
                 }
             }
 
-            // Detener el muestreo dejando el puerto Bluetooth abierto en reposo para la siguiente grabación
+            // Stop sampling while keeping the Bluetooth port open in idle mode for the next recording
             if (activeBitalino != null) {
                 activeBitalino.stop();
             }
@@ -824,7 +824,7 @@ public class PatientLogic {
             Thread t = acquisitionThread;
             if (t != null && t.isAlive()) {
                 try {
-                    // Dar tiempo suficiente a que termine read(10), END_SESSION y stop()
+                    // Allow enough time for read(10), END_SESSION, and stop() to finish
                     t.join(6000);
                 } catch (InterruptedException ignored) {
                     Thread.currentThread().interrupt();

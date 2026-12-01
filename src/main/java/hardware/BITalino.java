@@ -28,7 +28,7 @@ public class BITalino {
 
     public BITalino() {
         number_bytes = 0;
-        samplingRateByte = 0x83; // 100 Hz por defecto
+        samplingRateByte = 0x83; // 100 Hz by default
         currentPortPath = null;
         analogChannels = null;
         serialPort = null;
@@ -46,9 +46,9 @@ public class BITalino {
     }
 
     /**
-     * Normaliza la ruta del puerto según el SO:
-     * - macOS: fuerza siempre /dev/cu.* (nunca /dev/tty.*) para evitar bloqueos en bluetoothd.
-     * - Windows: mantiene COMx limpio sin prefijo /dev/.
+     * Normalizes the port path according to the OS:
+     * - macOS: always forces /dev/cu.* (never /dev/tty.*) to avoid blocking bluetoothd.
+     * - Windows: keeps clean COMx without the /dev/ prefix.
      */
     public static String normalizePortPath(String portPath) {
         if (portPath == null) {
@@ -138,7 +138,7 @@ public class BITalino {
             }
         }
 
-        // En macOS evitar múltiples ciclos seguidos de open/close que bloquean bluetoothd
+        // On macOS, avoid multiple consecutive open/close cycles that block bluetoothd
         final int maxOpenCycles = isMac() ? 1 : 3;
         Exception lastError = null;
 
@@ -149,7 +149,7 @@ public class BITalino {
             try {
                 openPhysicalPort(currentPortPath);
 
-                // Esperar negociación inicial RFCOMM
+                // Wait for initial RFCOMM negotiation
                 Thread.sleep(isMac() ? 2200 : 1500);
 
                 if (probeRfcommHandshake()) {
@@ -197,14 +197,14 @@ public class BITalino {
         serialPort = SerialPort.getCommPort(portPath);
         serialPort.setComPortParameters(115200, 8, SerialPort.ONE_STOP_BIT, SerialPort.NO_PARITY);
         serialPort.setFlowControl(SerialPort.FLOW_CONTROL_DISABLED);
-        // Timeout acotado en lectura y escritura (2s) para que close() y logout nunca queden colgados
+        // Bounded read and write timeouts (2s) so close() and logout never hang
         serialPort.setComPortTimeouts(SerialPort.TIMEOUT_READ_BLOCKING, 2000, 2000);
 
         if (!serialPort.openPort(isMac() ? 1000 : 200)) {
             throw new IOException("Failed to open port: " + portPath);
         }
 
-        // NO activar DTR/RTS: BITalino no usa control de flujo hardware y en macOS bloquea RFCOMM
+        // DO NOT enable DTR/RTS: BITalino does not use hardware flow control and it blocks RFCOMM on macOS
         serialPort.flushIOBuffers();
 
         iStream = serialPort.getInputStream();
@@ -219,7 +219,7 @@ public class BITalino {
                 return false;
             }
 
-            // Enviar Idle (0x00) dos veces para sacar la placa de adquisición si quedó abierta antes
+            // Send Idle (0x00) twice to exit acquisition mode if the board was left open previously
             for (int i = 0; i < 2; i++) {
                 drainInputBuffer();
                 oStream.write(0x00);
@@ -228,7 +228,7 @@ public class BITalino {
             }
             drainInputBuffer();
 
-            // Solicitar versión de firmware (0x07)
+            // Request firmware version (0x07)
             oStream.write(0x07);
             oStream.flush();
 
@@ -360,7 +360,7 @@ public class BITalino {
         boolean wasOpen = (serialPort != null && serialPort.isOpen());
         try {
             if (wasOpen) {
-                // 1. Asegurar que la placa deje de transmitir antes de cerrar RFCOMM
+                // 1. Ensure the board stops transmitting before closing RFCOMM
                 if (oStream != null) {
                     for (int i = 0; i < 2; i++) {
                         try {
@@ -372,7 +372,7 @@ public class BITalino {
                     }
                 }
 
-                // 2. Vaciar buffers del sistema y cerrar explícitamente los streams
+                // 2. Flush system buffers and explicitly close streams
                 try { serialPort.flushIOBuffers(); } catch (Exception ignored) {}
                 if (oStream != null) {
                     try { oStream.close(); } catch (Exception ignored) {}
@@ -381,11 +381,11 @@ public class BITalino {
                     try { iStream.close(); } catch (Exception ignored) {}
                 }
 
-                // 3. Cerrar el puerto serie físico
+                // 3. Close the physical serial port
                 serialPort.closePort();
                 lastClosedAtMs = System.currentTimeMillis();
 
-                // 4. En macOS dar margen a bluetoothd para liberar el canal RFCOMM antes de System.exit(0)
+                // 4. On macOS, give bluetoothd time to release the RFCOMM channel before System.exit(0)
                 if (isMac()) {
                     try { Thread.sleep(1000); } catch (InterruptedException ignored) {}
                 }

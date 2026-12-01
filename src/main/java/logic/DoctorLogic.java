@@ -1,4 +1,3 @@
-
 package logic;
 
 import processing.SignalProcessor;
@@ -21,12 +20,12 @@ import java.io.IOException;
 import java.io.OutputStreamWriter;
 import java.net.InetSocketAddress;
 import java.nio.charset.StandardCharsets;
+
 /**
  * Encapsulates the business logic and TCP client communication for the doctor
  * telemedicine portal, including patient record retrieval, emergency alert polling,
  * clinical annotations, biosignal session analysis, and PDF report export.
  */
-
 public class DoctorLogic {
 
     private static final String SERVER_HOST = ConfigLoader.getServerHost();
@@ -35,7 +34,8 @@ public class DoctorLogic {
     private static final DateTimeFormatter DATE_FORMATTER =
             DateTimeFormatter.ofPattern("yyyy-MM-dd HH:mm:ss");
 
-    // -------------------- MODELOS DE DATOS --------------------
+    // -------------------- DATA MODELS --------------------
+
     /**
      * Container holding a patient's symptom journal entries and recorded telemetry sessions.
      */
@@ -43,6 +43,7 @@ public class DoctorLogic {
         public final List<String[]> journals = new ArrayList<>();
         public final List<String[]> sessions = new ArrayList<>();
     }
+
     /**
      * Immutable representation of an unacknowledged seizure emergency alert retrieved from the server.
      */
@@ -52,6 +53,7 @@ public class DoctorLogic {
         public final String alertTime;
         public final double bpm;
         public final double svm;
+
         /**
          * Creates a new emergency alert record.
          *
@@ -69,11 +71,12 @@ public class DoctorLogic {
             this.bpm = bpm;
             this.svm = svm;
         }
-    }/**
+    }
+
+    /**
      * Aggregates the processed biosignal samples, automated seizure analysis report,
      * and attending physician annotations for a single telemetry session.
      */
-
     public static class SessionAnalysis {
         public final String patientId;
         public final String sessionId;
@@ -126,7 +129,8 @@ public class DoctorLogic {
         }
     }
 
-    // -------------------- COMUNICACIÓN TCP --------------------
+    // -------------------- TCP COMMUNICATION --------------------
+
     /**
      * Sends a single protocol command to the hospital server over TCP and collects the response lines.
      *
@@ -171,6 +175,7 @@ public class DoctorLogic {
         }
         return lines;
     }
+
     /**
      * Returns the configured hospital server address in {@code host:port} format.
      *
@@ -180,7 +185,8 @@ public class DoctorLogic {
         return SERVER_HOST + ":" + SERVER_PORT;
     }
 
-    // -------------------- VALIDACIÓN --------------------
+    // -------------------- VALIDATION --------------------
+
     /**
      * Validates a raw numeric patient identifier and formats it into the canonical
      * {@code PATIENT_XX} protocol identifier.
@@ -199,7 +205,8 @@ public class DoctorLogic {
         return String.format("PATIENT_%02d", number);
     }
 
-    // -------------------- CONSULTA DE PACIENTES --------------------
+    // -------------------- PATIENT QUERIES --------------------
+
     /**
      * Fetches all symptom journal entries and telemetry sessions for the specified patient.
      *
@@ -243,7 +250,8 @@ public class DoctorLogic {
         return data;
     }
 
-    // -------------------- MONITORIZACIÓN DE EMERGENCIAS --------------------
+    // -------------------- EMERGENCY MONITORING --------------------
+
     /**
      * Polls the hospital server for the oldest unacknowledged emergency seizure alert.
      *
@@ -272,7 +280,8 @@ public class DoctorLogic {
         );
     }
 
-    // -------------------- ANOTACIONES CLÍNICAS --------------------
+    // -------------------- CLINICAL ANNOTATIONS --------------------
+
     /**
      * Sanitizes and transmits a new doctor clinical annotation to the server for a given session.
      *
@@ -298,7 +307,7 @@ public class DoctorLogic {
         }
     }
 
-// -------------------- SESSION ANALYSIS --------------------
+    // -------------------- SESSION ANALYSIS --------------------
 
     /**
      * Downloads raw biosignals and clinical notes for a session, converts readings
@@ -365,7 +374,8 @@ public class DoctorLogic {
                 patientId, sessionId, samples, report, clinicalNotes);
     }
 
-    // -------------------- EXPORTACIÓN DEL INFORME PDF --------------------
+    // -------------------- PDF REPORT EXPORT --------------------
+
     /**
      * Exports a formatted clinical telemetry report to a standalone PDF file.
      * Automatically appends the {@code .pdf} extension if not already present.
@@ -411,6 +421,7 @@ public class DoctorLogic {
 
         writeSimplePdf(outputFile, lines);
     }
+
     /**
      * Generates a minimal single-page PDF 1.4 document directly without external PDF libraries.
      *
@@ -509,6 +520,7 @@ public class DoctorLogic {
             out.write(buffer.toByteArray());
         }
     }
+
     /**
      * Writes an ISO-8859-1 encoded string into the PDF byte buffer.
      *
