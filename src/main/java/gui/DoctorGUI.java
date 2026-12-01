@@ -24,7 +24,7 @@ import java.util.concurrent.atomic.AtomicBoolean;
  */
 public class DoctorGUI extends JFrame {
 
-    // -------------------- LÓGICA --------------------
+    // -------------------- LOGIC --------------------
 
     private final DoctorLogic logic = new DoctorLogic();
 
@@ -32,7 +32,7 @@ public class DoctorGUI extends JFrame {
     private String lastAnalyzedPatientId;
     private String lastReportText = "";
 
-    // -------------------- COLORES --------------------
+    // -------------------- COLORS --------------------
 
     private static final Color PRIMARY_BLUE = new Color(25, 75, 145);
     private static final Color ACCENT_BLUE = new Color(37, 99, 235);
@@ -51,7 +51,7 @@ public class DoctorGUI extends JFrame {
     private static final Color RISK_HIGH_BG = new Color(254, 226, 226);
     private static final Color RISK_HIGH_FG = new Color(185, 28, 28);
 
-    // -------------------- COMPONENTES --------------------
+    // -------------------- COMPONENTS --------------------
 
     private JTextField patientIdField;
     private JLabel statusLabel;
@@ -101,7 +101,7 @@ public class DoctorGUI extends JFrame {
         startEmergencyMonitor();
     }
 
-    // -------------------- CONSTRUCCIÓN DE LA INTERFAZ --------------------
+    // -------------------- INTERFACE CONSTRUCTION --------------------
 
     private void initComponents() {
 
@@ -134,7 +134,7 @@ public class DoctorGUI extends JFrame {
         headerPanel.add(titleBox, BorderLayout.WEST);
         rootPanel.add(headerPanel, BorderLayout.NORTH);
 
-        // CONTENIDO PRINCIPAL
+        // MAIN CONTENT
 
         JPanel contentPanel = new JPanel(new BorderLayout(10, 10));
         contentPanel.setBackground(BG_LIGHT);
@@ -143,7 +143,7 @@ public class DoctorGUI extends JFrame {
         JPanel topStack = new JPanel(new BorderLayout(0, 8));
         topStack.setOpaque(false);
 
-        // BÚSQUEDA DE PACIENTE
+        // PATIENT SEARCH
 
         JPanel topCard = createCardPanel(new BorderLayout(10, 0));
         topCard.setBorder(new EmptyBorder(10, 14, 10, 14));
@@ -173,7 +173,7 @@ public class DoctorGUI extends JFrame {
         topCard.add(searchPanel, BorderLayout.WEST);
         topCard.add(statusLabel, BorderLayout.EAST);
 
-        // ALERTAS
+        // ALERTS
 
         emergencyDispatchCard = new JPanel(new BorderLayout(12, 0));
         emergencyDispatchCard.setBackground(INFO_BLUE_BG);
@@ -214,7 +214,7 @@ public class DoctorGUI extends JFrame {
 
         contentPanel.add(topStack, BorderLayout.NORTH);
 
-        // TABLAS Y ANÁLISIS
+        // TABLES AND ANALYSIS
 
         JSplitPane mainSplit = new JSplitPane(
                 JSplitPane.VERTICAL_SPLIT);
@@ -226,7 +226,7 @@ public class DoctorGUI extends JFrame {
 
         tablesSplit.setResizeWeight(0.50);
 
-        // TABLA DE DIARIOS
+        // TABLE OF JOURNALS
 
         JPanel journalsCard = createSectionCard(
                 "Patient Daily Symptoms & Clinical Journal");
@@ -250,7 +250,7 @@ public class DoctorGUI extends JFrame {
 
         tablesSplit.setTopComponent(journalsCard);
 
-        // TABLA DE SESIONES
+        // SESSION TABLE
 
         JPanel sessionsCard = createSectionCard(
                 "Recorded Telemetry Sessions (ECG + ACC)");
@@ -276,7 +276,7 @@ public class DoctorGUI extends JFrame {
 
         mainSplit.setTopComponent(tablesSplit);
 
-        // PANEL DE ANÁLISIS
+        // PANEL ANALYSIS
 
         JPanel bottomCard = createSectionCard(
                 "Clinical Analysis, Doctor Annotations & Biosignal Viewer");
@@ -371,7 +371,7 @@ public class DoctorGUI extends JFrame {
         setContentPane(rootPanel);
     }
 
-    // -------------------- CARGA DE PACIENTES --------------------
+    // -------------------- PATIENT LOADING --------------------
 
     private void loadPatientData(boolean showNotice) {
         final String patientId;
@@ -437,7 +437,7 @@ public class DoctorGUI extends JFrame {
         }.execute();
     }
 
-    // -------------------- ANÁLISIS DE SESIONES --------------------
+    // -------------------- SESSION ANALYSIS --------------------
 
     private void analyzeSelectedSession() {
         int selectedRow = sessionsTable.getSelectedRow();
@@ -500,7 +500,7 @@ public class DoctorGUI extends JFrame {
         }.execute();
     }
 
-    // -------------------- ANOTACIONES CLÍNICAS --------------------
+    // -------------------- CLINICAL ANNOTATIONS --------------------
 
     private void onAddClinicalAnnotationClicked() {
         int selectedRow = sessionsTable.getSelectedRow();
@@ -571,7 +571,7 @@ public class DoctorGUI extends JFrame {
         }.execute();
     }
 
-    // -------------------- EXPORTACIÓN PDF --------------------
+    // -------------------- PDF EXPORT --------------------
 
     private void exportClinicalReport() {
 
@@ -627,7 +627,7 @@ public class DoctorGUI extends JFrame {
         }
     }
 
-    // -------------------- MONITORIZACIÓN DE EMERGENCIAS --------------------
+    // -------------------- EMERGENCY MONITORING --------------------
 
     private void startEmergencyMonitor() {
 
@@ -676,7 +676,7 @@ public class DoctorGUI extends JFrame {
                     loadPatientData(false);
                     updateRiskBanner("HIGH");
                 } catch (Exception ignored) {
-                    // Servidor no disponible aún: seguimos monitorizando sin congelar la GUI
+                    // Server not avaiable yet: continue monitoring without freezing the GUI
                 } finally {
                     pollingInProgress.set(false);
                 }
@@ -703,7 +703,7 @@ public class DoctorGUI extends JFrame {
         acknowledgeAlertButton.setVisible(false);
     }
 
-    // -------------------- NOTIFICACIONES --------------------
+    // -------------------- NOTIFICATIONS --------------------
 
     private void showNotice(String headline,
                             String details,
@@ -732,7 +732,7 @@ public class DoctorGUI extends JFrame {
         emergencyDetailsLabel.setText(details);
     }
 
-    // -------------------- INDICADOR DE RIESGO --------------------
+    // -------------------- RISK INDICATOR --------------------
 
     private void resetRiskBanner() {
 
@@ -797,7 +797,7 @@ public class DoctorGUI extends JFrame {
         }
     }
 
-    // -------------------- COMPONENTES AUXILIARES --------------------
+    // -------------------- AUXILIARY COMPONENTS --------------------
 
     private JPanel createCardPanel(LayoutManager layout) {
         JPanel panel = new JPanel(layout);
@@ -897,7 +897,7 @@ public class DoctorGUI extends JFrame {
                 });
     }
 
-    // -------------------- VISUALIZADOR DE SEÑALES --------------------
+    // -------------------- SIGNAL VIEWER --------------------
     /**
      * Custom Swing panel that renders synchronized ECG (mV) and accelerometer
      * Signal Vector Magnitude (SVM, in g) waveforms for an analyzed telemetry session.
